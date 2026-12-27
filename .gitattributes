@@ -8,4 +8,5 @@ third-party/*.txt -text whitespace=cr-at-eol,-blank-at-eof
 *.onnx binary
 *.ico binary
 *.mp3 binary
+*.mp4 binary
 *.mid binary
