@@ -267,13 +267,14 @@ internal sealed partial class MainWindow
                 )
                 .Space(t: 15, b: 12),
             Line(),
-            Txt("第三方组件与许可", 14, "Text", true).Space(t: 14, b: 5)
+            Txt("软件许可与第三方组件", 14, "Text", true).Space(t: 14, b: 5)
         );
         var asm = typeof(MainWindow).Assembly;
         foreach (
             var id in asm.GetManifestResourceNames()
                 .Where(k => k.StartsWith("Licenses."))
-                .OrderBy(k => k.Contains("Attribution") ? "" : k)
+                .OrderByDescending(k => k.StartsWith("Licenses.Fret Studio"))
+                .ThenBy(k => k.Contains("Attribution") ? "" : k)
         )
         {
             string label = id[9..^4].Replace("-LICENSE", "").Replace("Attribution", "素材及组件来源");

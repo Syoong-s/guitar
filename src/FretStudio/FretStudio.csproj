@@ -19,6 +19,7 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.3.0" />
     <Resource Include="Assets/*.otf;Assets/*.ico;Assets/*.png" />
     <EmbeddedResource Include="Assets/icons.json" LogicalName="Icons" />
+    <EmbeddedResource Include="../../LICENSE" LogicalName="Licenses.Fret Studio (MIT).txt" />
     <EmbeddedResource Include="../../third-party/*.txt" LogicalName="Licenses.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="FretStudio.DesktopTests" />
     <Using Include="System.IO" />

@@ -69,7 +69,7 @@ def digest(path):
 def sources():
     # Never bundle an active library, local user settings, the .git directory or build outputs.
     for name in ['.gitattributes', '.gitignore', '.editorconfig', '.csharpierrc.json', 'Directory.Build.props',
-                 'FretStudio.slnx', 'global.json', 'README.md']:
+                 'FretStudio.slnx', 'global.json', 'LICENSE', 'README.md']:
         yield ROOT / name
     for directory in ['.github/workflows', 'docs', 'samples', 'src', 'tests', 'third-party', 'tools']:
         for file in sorted((ROOT / directory).rglob('*')):
@@ -91,6 +91,7 @@ def package(directory):
         shutil.copy2(source, target)
         with ZipFile(target.with_suffix('.zip'), 'w', ZIP_DEFLATED) as package:
             package.write(target, 'FretStudio.exe', compress_type=ZIP_STORED)
+            package.write(ROOT / 'LICENSE', 'LICENSE')
             package.write(ROOT / 'docs/QuickStart.md', '快速上手.md')
             package.writestr('便携启动.cmd', '@echo off\r\nstart "" "%~dp0FretStudio.exe" --portable\r\n')
             for example in ('海岸晨光.mp3', '海岸晨光.fret', '海岸晨光.mid', '海岸晨光.musicxml', '微光练习曲.fret'):
