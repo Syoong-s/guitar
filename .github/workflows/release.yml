@@ -1,0 +1,91 @@
+name: Windows Release
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Also create a draft GitHub Release for this version"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Tagged builds use the same toolchain as the locally verified binaries.
+    # Manual runs also exercise the Windows desktop and standalone EXE.
+    runs-on: ${{ github.event_name == 'push' && 'ubuntu-24.04' || 'windows-latest' }}
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - id: version
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid version" }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag must match Directory.Build.props"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and test on Windows
+        if: github.event_name == 'workflow_dispatch'
+        run: python tools/release.py
+      - name: Rebuild the tagged source and compare with the verified executables
+        if: github.event_name == 'push'
+        env:
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Match a source ZIP build, without MSBuild adding local Git metadata.
+          source_dir=$(mktemp -d "$RUNNER_TEMP/fret-XXXXXXXX")
+          git archive HEAD | tar -xf - -C "$source_dir"
+          python3 "$source_dir/tools/release.py"
+          mv "$source_dir/dist" dist
+          (cd dist && sha256sum --check --strict "../docs/releases/$GITHUB_REF_NAME.txt")
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+          cp "docs/releases/$GITHUB_REF_NAME.md" dist/RELEASE.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FretStudio-Windows
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+  release:
+    if: github.event_name == 'push' || inputs.draft
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Publish the verified tag or prepare a manual draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name FretStudio-Windows --dir dist
+          cd dist
+          sha256sum --check --strict SHA256SUMS.txt
+          assets=(FretStudio-"$VERSION"-win-{x64,arm64}.{exe,zip} "FretStudio-$VERSION-source.zip" SHA256SUMS.txt)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            options=(--verify-tag --notes-file RELEASE.md)
+          else
+            options=(--target "$GITHUB_SHA" --draft --notes "Windows 11 · Intel / AMD 选 win-x64，Windows on ARM 选 win-arm64。下载单文件 EXE 即可运行，ZIP 另含上手说明和示例曲谱。")
+          fi
+          gh release create "v$VERSION" --title "弦页 · Fret Studio $VERSION" "${options[@]}" "${assets[@]}"

@@ -1,0 +1,2 @@
+1b24acfee1ae22023c99e2e7973ec7b96e037927cda15a2cf97a7513eab25b2b  FretStudio-1.3.0-win-arm64.exe
+9376b466d207bbbad7829f54ce5c34c8a37dca9ea21cb0a40e29ec2e5753dbc0  FretStudio-1.3.0-win-x64.exe

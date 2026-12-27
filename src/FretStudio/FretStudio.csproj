@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyTitle>弦页 · Fret Studio</AssemblyTitle>
+    <Product>Fret Studio</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/FretStudio.ico</ApplicationIcon>
+    <PublishSingleFile Condition="'$(SelfContained)' == 'true'">true</PublishSingleFile>
+    <!-- Map extracted assemblies from disk instead of retaining decompressed images in private memory. -->
+    <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeAllContentForSelfExtract>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <EnableCompressionInSingleFile Condition="'$(PublishSingleFile)' == 'true'">true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FretStudio.Core/FretStudio.Core.csproj" />
+    <PackageReference Include="NAudio.WinMM" Version="2.3.0" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.3.0" />
+    <Resource Include="Assets/*.otf;Assets/*.ico;Assets/*.png" />
+    <EmbeddedResource Include="Assets/icons.json" LogicalName="Icons" />
+    <EmbeddedResource Include="../../third-party/*.txt" LogicalName="Licenses.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="FretStudio.DesktopTests" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+</Project>

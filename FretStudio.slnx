@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FretStudio.Core/FretStudio.Core.csproj" />
+    <Project Path="src/FretStudio/FretStudio.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FretStudio.DesktopTests/FretStudio.DesktopTests.csproj" />
+    <Project Path="tests/FretStudio.Tests/FretStudio.Tests.csproj" />
+  </Folder>
+</Solution>

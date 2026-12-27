@@ -1,0 +1,42 @@
+Fret Studio / 弦页
+
+Basic Pitch
+Copyright 2022–2024 Spotify AB. Apache License, version 2.0.
+https://github.com/spotify/basic-pitch
+The original ICASSP 2022 model nmp.onnx was repacked and its convolution
+tensors reordered for a standalone CPU implementation. See tools/pack-model.py.
+No affiliation with or endorsement by Spotify is implied.
+
+Bravura
+Copyright Steinberg Media Technologies GmbH. SIL Open Font License 1.1.
+https://github.com/steinbergmedia/bravura
+Distributed unmodified.
+
+Nylon Guitar Notes by j_e_f_f_g
+https://sample.cloud/packs/freesound-nylon-guitar-notes
+https://freesound.org/people/j_e_f_f_g/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+Eight individual CC0 notes, resampled, level matched and faded for playback.
+
+NAudio (Core, WinMM, Wasapi)
+Copyright Mark Heath and contributors. MIT.
+https://github.com/naudio/NAudio
+
+Microsoft .NET and Windows Desktop Runtime
+https://github.com/dotnet/runtime
+https://github.com/dotnet/wpf
+See the accompanying Microsoft license and third-party notices.
+
+alphaTab 1.9.0 for Guitar Pro and MusicXML import
+Copyright 2025, Daniel Kuschny and Contributors. MPL 2.0.
+Unmodified source code is available at
+https://github.com/CoderLine/alphaTab/tree/9f1aa10460df1b326123d28a2222f7b20d081e61
+The application draws its own score and uses an independent sample player.
+
+AlphaSkia 3.5.147 (managed dependency of alphaTab)
+Copyright 2026, Daniel Kuschny. BSD 3-Clause.
+https://github.com/CoderLine/alphaSkia/tree/a944d1c029ee1a59ef7ba69f6aedaee2dd62ce2b
+
+Lucide 0.468.0 and Feather
+Selected line icons converted to WPF geometries (ISC and MIT).
+https://lucide.dev/license

@@ -1,0 +1,13 @@
+global using System.Windows;
+global using System.Windows.Controls;
+global using System.Windows.Input;
+global using System.Windows.Media;
+global using FretStudio.Analysis;
+global using FretStudio.Audio;
+global using FretStudio.Controls;
+global using static FretStudio.Controls.Ui;
+global using FretStudio.Data;
+global using FretStudio.Formats;
+global using FretStudio.Music;
+global using FretStudio.Rendering;
+global using FretStudio.Services;

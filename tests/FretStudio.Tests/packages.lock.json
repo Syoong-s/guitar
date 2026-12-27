@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "AlphaSkia": {
+        "type": "Transitive",
+        "resolved": "3.5.147",
+        "contentHash": "vi8b5K+T4QuKSE6EH1gSrxaVZ19V9Zi/YQQZtDZ+GF3DnSVNkqYzkIWquzAd5NjjSlC51dPtLwv+/3Hf7nF6Ug=="
+      },
+      "AlphaTab": {
+        "type": "Transitive",
+        "resolved": "1.9.0",
+        "contentHash": "99Y0ZAFnqeniGtoqiX16joEMEeN0hVw4oVcvEmJY23od0TbJgIMnJDlqyUle7e2UrDLN2sy4dz1DRvrdC9MhyQ==",
+        "dependencies": {
+          "AlphaSkia": "3.5.147",
+          "System.Drawing.Common": "10.0.14"
+        }
+      },
+      "Microsoft.Win32.SystemEvents": {
+        "type": "Transitive",
+        "resolved": "10.0.14",
+        "contentHash": "axfieK5mj+uS/wLYl0dhlRFWdNP1iKHhx/M6DZNXPCSve7q4TCogw//W6BWGsYhnWuSw55aqheHE0a8l8s1oTw=="
+      },
+      "System.Drawing.Common": {
+        "type": "Transitive",
+        "resolved": "10.0.14",
+        "contentHash": "kBe75KgVcm8soY0BPd5vTSLfC5vjd0O1YN6ApsL4qWnQiLUsOQ2k+PjWwraOI7JEp36mksavW/qz/r0NoSzYuQ==",
+        "dependencies": {
+          "Microsoft.Win32.SystemEvents": "10.0.14"
+        }
+      },
+      "fretstudio.core": {
+        "type": "Project",
+        "dependencies": {
+          "AlphaTab": "[1.9.0, )"
+        }
+      }
+    },
+    "net10.0/win-arm64": {
+      "Microsoft.Win32.SystemEvents": {
+        "type": "Transitive",
+        "resolved": "10.0.14",
+        "contentHash": "axfieK5mj+uS/wLYl0dhlRFWdNP1iKHhx/M6DZNXPCSve7q4TCogw//W6BWGsYhnWuSw55aqheHE0a8l8s1oTw=="
+      }
+    },
+    "net10.0/win-x64": {
+      "Microsoft.Win32.SystemEvents": {
+        "type": "Transitive",
+        "resolved": "10.0.14",
+        "contentHash": "axfieK5mj+uS/wLYl0dhlRFWdNP1iKHhx/M6DZNXPCSve7q4TCogw//W6BWGsYhnWuSw55aqheHE0a8l8s1oTw=="
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+* text=auto eol=lf
+# Embedded notices must retain their original line endings across build hosts.
+third-party/*.txt -text whitespace=cr-at-eol,-blank-at-eof
+*.otf binary
+*.pcm binary
+*.bin binary
+*.png binary
+*.onnx binary
+*.ico binary
+*.mp3 binary
+*.mid binary
