@@ -1,6 +1,26 @@
 # 本地验证记录
 
-验证对象为弦页 1.3.0。x64 常规模式、禁用 AVX 的 x64 和模拟 ARM64 各通过 1,555 项核心检查。ARM64 分为主套件 1,535 项及五首往返练习各 4 项。复测时请保留原始文件，使用本地测试库。所有测试数据均在本地处理。
+本页先列出弦页 1.4.0 的测试结果，再保留旧版数据供对照。复测时请保留原始文件，使用本地测试库。所有测试数据均在本地处理。
+
+## 1.4.0 智能跟随指板
+
+- 常规 x64、关闭 AVX 的 x64 和 QEMU 模拟的 Linux ARM64 各通过 1,630 项核心检查。Windows 桌面场景在 x64 上执行，包含标准与小窗口、明暗主题、设置预览和真实 WPF 渲染时钟。
+- 核心测试对 61,752 个位置检查品位覆盖、变调夹上限和循环接缝，速度从 25% 到 200%，包括 1/8、6/8、4/4、8/4 拍。用播放器按每次 735 个采样推进，在 60、80、90、96、120、160、240 BPM 下逐小节重复，检查音频缓冲块结束时的遍数和品位。预热后连续取样 16,384 次，轨迹函数在当前线程没有新增托管分配。
+- 在 Windows x64 导入《越岭练习曲》，按 60 帧/秒推进整首练习曲，检查了 1,800 帧、89 次起音。对照播放器、当前谱页、当前指位、未来一拍内的音及其点击结果。0 品列保持不动。17 秒时显示 12–19 品，20 秒时显示 1–21 品。第 11 小节暂时回到高把位，保留宽视野。指板边缘每帧最大变化为 0.349 品，变化超过 0.0001 品的有 484 帧。
+- 另测三种效果、左右手、大小窗口、暂停、点击预告、调速、保存与取消偏好和切换循环段。把同曲合成音频按平均 30 毫秒一包送入跟随器，命中 89 次起音。与直接按估计位置取样相比，输入平滑把单次刷新时指板边缘最大位移从 2.01 品降至 0.68 品，确认位置仍即时更新。该场景未使用物理麦克风。
+
+在同一台 Windows x64 电脑上，使用 1440 × 900 的隐藏 WPF 窗口交替测试固定和智能指板。每种模式单独启动五次，均播放《越岭练习曲》，预热 180 帧后，每次测量 1,200 帧。表中为五次测量的中位数。计时覆盖音频推进、谱面更新、布局和绘制准备，不含显示器呈现。工作集包括测试程序和 WPF 运行库，单次测量受系统负载影响。
+
+| 指板 | 平均每帧 | 第 95 百分位 | UI 线程分配量 | 结束时托管存活内存 | 进程工作集 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 固定 | 1.85 ms | 4.29 ms | 37.48 KiB/帧 | 6.98 MiB | 184.7 MiB |
+| 智能 | 1.39 ms | 4.12 ms | 37.71 KiB/帧 | 6.98 MiB | 183.8 MiB |
+
+### 1.4.0 发行文件
+
+- 在 Windows 11 x64 上验证独立 EXE 的首次启动、再次启动和正常退出。分别从 1.0.0、1.1.0、1.2.0、1.3.0 临时便携库升级到 1.4.0。每次升级后五份曲谱的 SHA-256 均保持不变，收藏、书签、续练位置、速度、主题、左右手和音量得以保留，智能跟随指板默认开启。
+- 在 Windows 上分别解压 x64 和 ARM64 完整包。核对两个 EXE 的产品版本和[校验值](releases/v1.4.0.txt)，逐字节核对六个示例文件，并检查中文指南、MIT 许可证和便携入口。两种架构的包中都有 12 小节的[《越岭练习曲》](../samples/越岭练习曲.fret)。
+- 用独立目录重建正式版。推送标签后，[Windows Release 工作流](../.github/workflows/release.yml)会从标签重新构建，核对两个 EXE 的 SHA-256，再上传正式版文件。
 
 ## 平台覆盖
 
@@ -13,7 +33,7 @@
 
 ## 识谱评估
 
-1.3.0 主要更新节奏指板。输入音频生成候选谱的流程保持不变，以下保留已有离线识谱测量。五首练习曲的识谱往返和 Windows 解码、保存、重开演示在本版重新测试。
+1.4.0 保留了从音频生成候选谱的流程。以下保留已有离线识谱测量。五首练习曲的识谱往返和 Windows 解码、保存、重开演示在本版重新测试。
 
 使用 [GuitarSet v1.1.0](https://doi.org/10.5281/zenodo.3371780) 的单声道麦克风录音和逐弦 JAMS 标注。数据作者为 Qingyang Xi、Rachel M. Bittner、Johan Pauwels、Xuzhou Ye 和 Juan P. Bello，数据采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。源码内包含本次测试的文件名与统计结果，未捆绑该数据集音频。
 
@@ -106,7 +126,9 @@ Windows 桌面测试只渲染测试进程自己的 WPF 窗口，不读取桌面�
 - **跟随分析**　每轮预热后连续输入 10,208 个 20 毫秒的测试块并读取位置，9 轮测得核心循环当前线程新增托管分配均为 0 字节。每轮平均耗时的中位数为 52.47 微秒。详见[跟随性能和边界](Following.md#性能和边界)。
 - **长录音**　把《海岸晨光》循环拼接成 19 分 58 秒的 160 kbps 双声道 MP3。在独立 Windows 测试宿主中，识谱到显示候选用时 25.2 秒。工作集由 149.4 MiB 增至 203.1 MiB，最长界面事件循环间隔 169 毫秒。保存后重新读取 439 小节、4,089 个音符，原生谱 260,934 字节。跳到最后一节并演示至曲末成功，此时进程峰值工作集 205.4 MiB。
 
-## 发行文件
+## 1.3.0 发行文件
+
+1.3.0 在 x64 常规模式、禁用 AVX 的 x64 和模拟 ARM64 上各通过 1,555 项核心检查。
 
 - 用 1.0.0、1.1.0 和 1.2.0 分别创建临时便携曲谱库，升级到 1.3.0。三次均核对五份原生曲谱的 SHA-256 不变，保留收藏、书签、续练位置、速度、深色、左手模式和音量，跟随偏好和一体指板的默认值正确。
 - Windows 下校验 5 个文件的 SHA-256，分别用 PowerShell 解压两种架构的 ZIP。核对包内 EXE 与独立 EXE、5 个示例文件、中文说明和便携入口。Windows x64 上将完整包内的 43 秒 MP3 导入测试库，得到 88 BPM 和 5 个可选版本，另选主旋律、改变拍号并保存，重开后验证有声演示数据。
@@ -122,9 +144,10 @@ dotnet restore FretStudio.slnx --locked-mode
 dotnet build FretStudio.slnx -c Release --no-restore
 dotnet run -c Release --project tests/FretStudio.Tests --no-build
 New-Item -ItemType Directory -Force artifacts/samples | Out-Null
-Copy-Item -LiteralPath samples/海岸晨光.mp3,samples/微光练习曲.fret -Destination artifacts/samples/
+Copy-Item -LiteralPath samples/海岸晨光.mp3,samples/微光练习曲.fret,samples/越岭练习曲.fret -Destination artifacts/samples/
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens primer
+dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens shifts
 python tools/gallery.py
 python tools/release.py
 ```
@@ -138,31 +161,36 @@ dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- arti
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens present
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens motion
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens split-motion
+dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens fixed-profile
+dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens shift-profile
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens integrated stage listen
-pwsh -File tests/Smoke.ps1 -Executable dist/FretStudio-1.3.0-win-x64.exe
+pwsh -File tests/Smoke.ps1 -Executable dist/FretStudio-1.4.0-win-x64.exe
 ```
 
 跨架构模拟环境下可以给核心测试加 `--partition 0` 单独运行主套件，然后对 1 至 5 依次执行 `--partition n`，各跑一首自带练习曲的识谱往返测试。合起来与默认检查相同。
 
-在保留 1.0.0、1.1.0 或 1.2.0 发行版的 Windows x64 电脑上，可用以下命令测试便携库升级。
+在保留此前发行版的 Windows x64 电脑上，可选择对应的命令测试便携库升级。
 
 ```powershell
-pwsh -File tests/Upgrade.ps1 -PreviousExecutable dist/FretStudio-1.0.0-win-x64.exe -Executable dist/FretStudio-1.3.0-win-x64.exe
-pwsh -File tests/Upgrade.ps1 -PreviousExecutable dist/FretStudio-1.1.0-win-x64.exe -Executable dist/FretStudio-1.3.0-win-x64.exe
-pwsh -File tests/Upgrade.ps1 -PreviousExecutable dist/FretStudio-1.2.0-win-x64.exe -Executable dist/FretStudio-1.3.0-win-x64.exe
+pwsh -File tests/Upgrade.ps1 -PreviousExecutable dist/FretStudio-1.0.0-win-x64.exe -Executable dist/FretStudio-1.4.0-win-x64.exe
+pwsh -File tests/Upgrade.ps1 -PreviousExecutable dist/FretStudio-1.1.0-win-x64.exe -Executable dist/FretStudio-1.4.0-win-x64.exe
+pwsh -File tests/Upgrade.ps1 -PreviousExecutable dist/FretStudio-1.2.0-win-x64.exe -Executable dist/FretStudio-1.4.0-win-x64.exe
+pwsh -File tests/Upgrade.ps1 -PreviousExecutable dist/FretStudio-1.3.0-win-x64.exe -Executable dist/FretStudio-1.4.0-win-x64.exe
 ```
 
 ### 复现演示视频
 
-在 Windows 上运行以下选项，在测试目录旁生成客户端画面和 44.1 kHz 单声道音轨。三段依次是《橘色列车》前四节的动效对照、《海岸晨光》的播放与跟随演示、《微光练习曲》全曲示范。只使用内置和随包曲谱与合成音频。最后一段需要先按上文复制随包练习曲。以下编码命令生成音画，另需 FFmpeg，应用本身不依赖它。
+在 Windows 上运行以下选项，在测试目录旁生成客户端画面和 44.1 kHz 单声道音轨。四段依次是《橘色列车》前四节的动效对照、《海岸晨光》的播放与跟随演示、《微光练习曲》全曲示范和《越岭练习曲》的高把位演示。后两段需要先按上文复制随包练习曲。以下编码命令使用 FFmpeg 合成音画，应用本身不依赖它。
 
 ```powershell
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens board-movie
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens movie
 dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens primer-movie
+dotnet run -c Release --project tests/FretStudio.DesktopTests --no-build -- artifacts/screens shift-movie
 ffmpeg -framerate 60 -i artifacts/board-movie/frame%04d.png -f f32le -ar 44100 -ac 1 -i artifacts/board-movie/exercise.f32 -c:v libx264 -crf 14 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart artifacts/对照.mp4
 ffmpeg -framerate 30 -i artifacts/movie/frame%04d.png -f f32le -ar 44100 -ac 1 -i artifacts/movie/exercise.f32 -c:v libx264 -crf 14 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart artifacts/演示.mp4
 ffmpeg -framerate 30 -i artifacts/primer-movie/frame%04d.png -f f32le -ar 44100 -ac 1 -i artifacts/primer-movie/exercise.f32 -c:v libx264 -crf 14 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart artifacts/微光练习曲.mp4
+ffmpeg -framerate 60 -i artifacts/shift-movie/frame%04d.png -f f32le -ar 44100 -ac 1 -i artifacts/shift-movie/exercise.f32 -vf "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p" -colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:v libx264 -crf 14 -preset slow -c:a aac -b:a 160k -af "afade=t=out:st=29.9:d=0.1" -movflags +faststart artifacts/越岭练习曲.mp4
 ```
 
 ### 复测慢练速度

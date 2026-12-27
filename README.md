@@ -9,11 +9,50 @@
 <p align="center">在 Windows 11 上离线练吉他。把录音转成谱，跟着指板慢练，弹奏时自动翻页。</p>
 
 <p align="center">
-  <strong><a href="https://github.com/Syoong-s/guitar/releases/latest">下载</a></strong> ·
-  <a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4">有声演示</a> ·
+  <strong><a href="https://github.com/Syoong-s/guitar/releases/tag/v1.4.0">下载 v1.4.0</a></strong> ·
+  <a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4">换把演示</a> ·
+  <a href="#客户端演示">客户端演示</a> ·
   <a href="#指板动效对照">指板对照</a> ·
   <a href="docs/QuickStart.md">上手指南</a>
 </p>
+
+## 智能跟随指板
+
+**v1.4.0 新增**　从 19 品回到 1 品时，指板会提前展开，让你看清两边的落点。换把后再平滑放大新把位。遇到短暂折返，指板保持宽视野，空弦列始终固定。
+
+<a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/high-shift.png">
+    <img src="docs/media/fretboard-shifts.gif" alt="点击观看有声演示。第 19 品还在发声时，指板先展开到第 1 品，换到 C 和弦后再放大低把位。" width="100%">
+  </picture>
+</a>
+
+**[▶ 《越岭练习曲》完整演示 · 30 秒 · 60 fps](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4)**　[下载 MP4](https://raw.githubusercontent.com/Syoong-s/guitar/4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4)
+
+[0:13 高把位](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4#t=13.125) [0:17.5 从 19 品回到 1 品](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4#t=17.5) [0:22.5 短暂往返](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4#t=22.5)
+
+**跟着试一遍**　把 ZIP 中的[《越岭练习曲》](samples/越岭练习曲.fret)拖进窗口，选择「一体」和「品位」，按 **D** 放大。拖选第 8–9 小节，从 60% 速度开始循环练习。按 **N** 查看每小节提示。
+
+「一体」视图默认开启智能跟随，示范播放和麦克风跟弹都可使用。想固定整首或循环段的显示范围，可在「指板与翻页」关闭「智能跟随指板」。
+
+## 下载与上手
+
+| Windows 11 电脑 | 直接运行 | 完整包（含示例） |
+| --- | --- | --- |
+| Intel / AMD | [x64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.4.0/FretStudio-1.4.0-win-x64.exe) | [x64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.4.0/FretStudio-1.4.0-win-x64.zip) |
+| Windows on ARM | [ARM64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.4.0/FretStudio-1.4.0-win-arm64.exe) | [ARM64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.4.0/FretStudio-1.4.0-win-arm64.zip) |
+
+[v1.4.0 发布页](https://github.com/Syoong-s/guitar/releases/tag/v1.4.0) · [更新说明](docs/releases/v1.4.0.md) · [源码包](https://github.com/Syoong-s/guitar/releases/download/v1.4.0/FretStudio-1.4.0-source.zip) · [SHA-256 校验值](https://github.com/Syoong-s/guitar/releases/download/v1.4.0/SHA256SUMS.txt)
+
+大多数电脑选 **x64**，骁龙等 ARM 电脑选 **ARM64**。下载 EXE 后双击运行，无需注册、联网或另装 .NET。首次启动会解压运行组件。ZIP 另含便携启动入口、上手指南和示例曲谱，请先完整解压。
+
+1.4.0 未签名，Windows 可能提示未知发布者。x64 已在 Windows 11 上测试，ARM64 尚未经 Windows 真机验证。
+
+**第一次练习**　打开内置的《海岸晨光》，按空格播放或暂停。点谱面选起点，按 **L** 循环当前小节。想练换和弦，可打开《橘色列车》，把速度降到 65%，拖选前两小节反复弹 G 和 D。
+
+**刚开始学吉他**　把 ZIP 示例中的[《微光练习曲》](samples/微光练习曲.fret)拖进窗口，保存到曲谱库。全曲 40 秒，从空弦过渡到换和弦和扫弦。按 **N** 查看每小节的练习提示。
+
+## 客户端演示
 
 <a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4">
   <picture>
@@ -59,23 +98,6 @@
 ![下落音轨中的和弦与拍点](docs/images/waterfall-dark.png)
 
 </details>
-
-## 下载与上手
-
-| 处理器 | 单文件 | 完整包 |
-| --- | --- | --- |
-| Intel / AMD | [x64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-x64.exe) | [x64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-x64.zip) |
-| ARM | [ARM64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-arm64.exe) | [ARM64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-arm64.zip) |
-
-[最新版本](https://github.com/Syoong-s/guitar/releases/latest) · [1.3.0 更新说明](docs/releases/v1.3.0.md) · [SHA-256 校验值](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/SHA256SUMS.txt)
-
-大多数电脑选 **x64**，骁龙等 ARM 电脑选 **ARM64**。下载 EXE 后双击运行，无需注册、联网或另装 .NET。首次启动会解压运行组件。ZIP 另含便携启动入口、上手指南和示例曲谱，请先完整解压。
-
-1.3.0 未签名，Windows 可能提示未知发布者。x64 已在 Windows 11 上测试，ARM64 尚未经 Windows 真机验证。
-
-**第一次练习**　打开内置的《海岸晨光》，按空格播放或暂停。点谱面选起点，按 **L** 循环当前小节。想练换和弦，可打开《橘色列车》，把速度降到 65%，拖选前两小节反复弹 G 和 D。
-
-**刚开始学吉他**　把 ZIP 示例中的[《微光练习曲》](samples/微光练习曲.fret)拖进窗口，保存到曲谱库。全曲 40 秒，从空弦过渡到换和弦和扫弦。按 **N** 查看每小节的练习提示。
 
 ## 跟着你的琴声翻页
 
@@ -163,7 +185,7 @@ dotnet run --project src/FretStudio -c Release --no-build
 
 用 Python 3.10 以上版本执行 `python tools/release.py`，在 `dist/` 生成两个架构的 EXE、ZIP、源码包和 SHA-256 清单。脚本使用 Python 标准库，在 Windows 上会额外检查桌面界面和当前架构 EXE 的启动。跨平台编译后仍需在 Windows 上验收。
 
-[Windows Release 工作流](.github/workflows/release.yml)可手动构建，勾选 `draft` 会创建发布草稿。推送正式版本标签时，工作流会在 Linux 上交叉编译并运行核心测试。发布前需在 `docs/releases/` 准备与标签同名的更新说明和经 Windows 验收的[两份 EXE 校验值](docs/releases/v1.3.0.txt)。版本号须与 `Directory.Build.props` 一致。
+[Windows Release 工作流](.github/workflows/release.yml)可手动构建，勾选 `draft` 会创建发布草稿。推送正式版本标签时，工作流会在 Linux 上交叉编译并运行核心测试。发布前需在 `docs/releases/` 准备与标签同名的更新说明和经 Windows 验收的[两份 EXE 校验值](docs/releases/v1.4.0.txt)。版本号须与 `Directory.Build.props` 一致。
 
 </details>
 
