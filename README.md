@@ -1,96 +1,158 @@
-# 弦页 · Fret Studio
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/FretStudio/Assets/logo-dark.png">
+    <img src="src/FretStudio/Assets/logo.png" alt="" width="36" height="36" align="absmiddle">
+  </picture>
+  弦页 · Fret Studio
+</h1>
 
-Windows 11 离线吉他练习客户端。导入音乐生成曲谱，或直接打开已有谱。播放时在同一块指板上看指位和节拍，自己弹时让麦克风听奏翻页。五线谱、六线谱和指板共用同一条时间线。
+<p align="center">在 Windows 11 上离线练吉他。把录音转成谱，跟着指板慢练，弹奏时自动翻页。</p>
 
-![浅色练习室，双谱和吉他指板](docs/images/practice.png)
+<p align="center">
+  <strong><a href="https://github.com/Syoong-s/guitar/releases/latest">下载</a></strong> ·
+  <a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4">有声演示</a> ·
+  <a href="#指板动效对照">指板对照</a> ·
+  <a href="docs/QuickStart.md">上手指南</a>
+</p>
 
-## [下载 Windows 11 版](https://github.com/Syoong-s/guitar/releases/latest)
+<a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/practice.png">
+    <img src="docs/media/client-demo.gif" alt="播放客户端完整演示。练习《海岸晨光》时，五线谱、六线谱和指板同步标出当前音与下一音。" width="100%">
+  </picture>
+</a>
 
-| 电脑 | 单文件程序 | 含示例的完整包 |
+**[▶ 客户端演示 · 30.6 秒](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4)**　[下载 MP4](https://raw.githubusercontent.com/Syoong-s/guitar/main/docs/media/client-demo.mp4)
+
+[0:04 放大](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4#t=4.1) [0:11 跟随](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4#t=10.9) [0:24 回顾](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4#t=24.24) [0:27 慢练](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/client-demo.mp4#t=27.2)
+
+视频用《海岸晨光》的合成琴声模拟跟弹。中途停两秒，谱面也会等你。[真人录音翻页测试](docs/Following.md)
+
+## 指板动效对照
+
+《橘色列车》从 G 换到 D。视频同步展示 **流光、渐显、透视**，练习时可任选一种。
+
+<a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/fretboard-comparison.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/board-comparison.png">
+    <img src="docs/media/fretboard-comparison.gif" alt="播放指板动效对照。流光沿弦靠拢，渐显在原位点亮圆环，透视让琴颈向远处收窄。" width="100%">
+  </picture>
+</a>
+
+**[▶ 动效对照 · 12.3 秒 · 60 fps](https://cdn.jsdelivr.net/gh/Syoong-s/guitar@f3d46479bee5edd415d10a2e679cb4bde46ee8a8/docs/media/fretboard-comparison.mp4)**　[下载 MP4](https://raw.githubusercontent.com/Syoong-s/guitar/main/docs/media/fretboard-comparison.mp4)
+
+- **按哪里**　实心点是当前音，空心圈是下一音。小点标出后面要用的弦位。点预告可以跳到那一拍。
+- **什么时候拨**　默认的「流光」沿琴弦向指位靠拢。圆环走满时拨弦。实心点外又出现一圈，就在原位再拨一次。
+- **怎么切换**　点指板右上角的滑杆预览动效。按 **D** 放大演奏区，按 **R** 切换一体、下落、指板或双栏。
+
+<details>
+<summary>查看放大指板、深色透视和下落音轨</summary>
+
+![放大后的双谱和指板](docs/images/stage.png)
+
+| 原位再拨与换和弦 | 深色透视与品位数字 |
+| --- | --- |
+| ![原位再拨的外圈和换和弦的空心圈](docs/images/strum-change.png) | ![深色透视指板](docs/images/perspective.png) |
+
+下落音轨从左到右默认是 6 弦到 1 弦。数字表示品位，0 是空弦，数字落到白线时拨弦，拖尾表示时值。支持左手镜像和三档预告距离。
+
+![下落音轨中的和弦与拍点](docs/images/waterfall-dark.png)
+
+</details>
+
+## 下载与上手
+
+| 处理器 | 单文件 | 完整包 |
 | --- | --- | --- |
-| Windows 11，Intel 或 AMD 64 位 | [FretStudio-1.3.0-win-x64.exe](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-x64.exe) | [FretStudio-1.3.0-win-x64.zip](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-x64.zip) |
-| Windows 11，ARM64 | [FretStudio-1.3.0-win-arm64.exe](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-arm64.exe) | [FretStudio-1.3.0-win-arm64.zip](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-arm64.zip) |
+| Intel / AMD | [x64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-x64.exe) | [x64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-x64.zip) |
+| ARM | [ARM64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-arm64.exe) | [ARM64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/FretStudio-1.3.0-win-arm64.zip) |
 
-[查看更新说明](docs/releases/v1.3.0.md) · [核对 SHA-256](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/SHA256SUMS.txt)
+[最新版本](https://github.com/Syoong-s/guitar/releases/latest) · [1.3.0 更新说明](docs/releases/v1.3.0.md) · [SHA-256 校验值](https://github.com/Syoong-s/guitar/releases/download/v1.3.0/SHA256SUMS.txt)
 
-下载后双击对应的 EXE 即可，第一次会解压运行组件到本机缓存。ZIP 需要先解压，另含便携启动入口、四种格式的《海岸晨光》、带逐节提示的《微光练习曲》和说明。程序内置 .NET 运行时、识谱模型、吉他采样、制谱字体和图标，运行时无需账户或联网。当前版本未签名，Windows 可能提示未知发布者。
+大多数电脑选 **x64**，骁龙等 ARM 电脑选 **ARM64**。下载 EXE 后双击运行，无需注册、联网或另装 .NET。首次启动会解压运行组件。ZIP 另含便携启动入口、上手指南和示例曲谱，请先完整解压。
 
-**第一次使用**　按空格听《海岸晨光》，按 **D** 放大演奏区，按 **R** 切换指板视图，按 **T** 打开演奏跟随。按 **L** 循环一小节，按 **Ctrl+O** 导入自己的音乐。也可直接把文件拖到主窗口。在「设置 → 数据保存目录」中选择其他磁盘或文件夹。
+1.3.0 未签名，Windows 可能提示未知发布者。x64 已在 Windows 11 上测试，ARM64 尚未经 Windows 真机验证。
 
-[完整上手指南](docs/QuickStart.md) · [测试方法和识谱表现](docs/Verification.md) · [设计与项目参考](docs/Design.md) · [听示例](samples/海岸晨光.mp3)
+**第一次练习**　打开内置的《海岸晨光》，按空格播放或暂停。点谱面选起点，按 **L** 循环当前小节。想练换和弦，可打开《橘色列车》，把速度降到 65%，拖选前两小节反复弹 G 和 D。
 
-## 1.3 一体指板
+**刚开始学吉他**　把 ZIP 示例中的[《微光练习曲》](samples/微光练习曲.fret)拖进窗口，保存到曲谱库。全曲 40 秒，从空弦过渡到换和弦和扫弦。按 **N** 查看每小节的练习提示。
 
-![放大演奏区，双谱下方是带节奏预告的一体指板](docs/images/stage.png)
+## 跟着你的琴声翻页
 
-- **在哪弹**　按弦位置直接标在六根弦上。实心是当前音，空心圈是下一音，更小的点提示后面的动作。左侧列出弦号和音名，底部标出品位。点预告可以定位，点空白弦位可以试听。
-- **何时弹**　默认「流光」让两束光沿同一根弦靠拢，圆环合拢时拨弦。同一弦位要再拨时，实心圆外会多出一圈。换和弦时留意新出现的空心圈。
-- **调到顺眼**　点节奏指板右上角的滑杆，在「一体指板动效」旁点播放键，无声预览「渐显」「流光」「透视」。可切到「品位」对照六线谱，也可切到「左手指序」。**D** 放大或还原，**R** 依次切换一体、下落、指板、双栏。旧版的左右布局保留在「双栏」。
-- **练习建议**　打开内置《橘色列车》，降到 65%，按 **L** 循环第一小节。先看外圈练习原位再拨，再把前两节连起来练 G 到 D 的换把。
+1. 打开对应的谱，点选要开始的小节，把速度调到接近自己的演奏速度。按 **T** 选择麦克风或吉他声卡，开启「跟随翻页」。
+2. 按自己的节奏弹。演示声会静音，谱面和指板随琴声移动，翻页默认保留上一页的最后一小节。停手时会等待，重复乐句中也可以直接点谱面校准。
+3. 结束后打开「回顾」，查看在哪些小节停得较久。点「慢练本节」立即进入降速循环。停顿只用于选练习片段，不计作错音。
 
-**第一次拿起吉他**　从 ZIP 的「示例」目录拖进[《微光练习曲》](samples/微光练习曲.fret)，点「保存到曲谱库」。全曲 40 秒，从拨空弦到换和弦，再到一拍扫两次。按 **N** 查看当前小节的练习提示。
+麦克风需手动开启。声音只在本机分析，程序不保存或上传录音。密集扫弦、完全相同的乐句、背景声和错谱都可能影响定位。
 
-| 原位再拨与换和弦 | 透视效果与品位数字 |
+<details>
+<summary>查看跟随画面、练习回顾和翻页测试</summary>
+
+![演奏跟随时，谱面和指板定位到同一拍](docs/images/tracking.png)
+
+| 选择输入与跟随方式 | 从停顿处开始慢练 |
 | --- | --- |
-| ![相同弦位保留实心与外圈，变化的弦位预先点亮](docs/images/strum-change.png) | ![深色界面下的透视指板](docs/images/perspective.png) |
+| ![演奏跟随设置](docs/images/m-follow.png) | ![本次跟随回顾](docs/images/m-review.png) |
 
-## 演奏跟随
+在 Windows 11 x64 客户端里分块回放 55 段手机扫弦录音，617 次预期翻页中，615 次在目标时间前后半秒内切到正确页面。参考谱来自录音标注，测试未经过现场麦克风。[测试方法、重复乐句与失败案例](docs/Following.md)
 
-- **密集扫弦**　同时看起音、和弦变化和节拍间距，减少把一次扫过多根弦识别成连续几拍的情况。
-- **反复练习**　停下再弹时，比较原处续弹与回到前段的可能性。遇到完全相同的片段，等到和弦或节奏出现区别再跨段。需要立即定位时，直接点击谱面。
-- **实际测试**　在 Windows 11 x64 客户端中分块回放 55 段保留的手机扫弦录音，617 次预期翻页里，前后半秒内切到目标页的次数由 490 次增至 615 次。参考谱来自录音标注，测试未使用现场麦克风。查看[演奏跟随实测、局限和复测方法](docs/Following.md)。
+</details>
 
-![演奏跟随进行中，谱面与一体指板同步](docs/images/tracking.png)
+## 从录音或已有曲谱开始
 
-## 节奏指板与听奏练习
+按 **Ctrl+O** 或直接拖入文件。导入音频后，弦页估算速度和拍号，把匹配分最高的候选谱放在首位。可以对照原声试听主旋律、和声或不同把位，选好后再调整音符、指法和节奏。
 
-- **独立下落**　六条轨道默认从低音 6 弦排到高音 1 弦。数字为品位，0 为空弦。落到白线时拨弦，拖尾提示时值。可单独放大下落画面，查看拍点、当前和弦和下一小节。支持镜像与三档预览距离。
-- **跟随翻页**　先打开对应的谱，再按 T 选择麦克风或吉他声卡。慢练时，开启跟随前把播放速度调到接近自己的速度。明确开启后，乐谱和指板随演奏移动。翻页默认保留一小节，停弹时等待。点谱面可以校正位置。此模式会静音演示，输入只在本机处理。
-- **跟随回顾**　结束跟随后可查看覆盖的小节和额外停顿。点击「慢练本节」设置慢速循环。不会把停顿当作错音，也不保存录音或逐音记录。
-- **使用边界**　重复乐句、密集扫弦、强背景声、改编版本和错谱都可能影响定位。第一次试用建议在安静环境里，从谱面指定的起点开始弹。详见[练习方法](docs/QuickStart.md)。
+![识谱结果，可切换候选谱并对照原声试听](docs/images/transcribed.png)
 
-![只看弦轨时的和弦与拍点提示](docs/images/waterfall-dark.png)
-
-## 练习室
-
-- **读谱**　双谱、仅五线谱、仅六线谱可切换。点击音符试听，支持缩放、手动翻页、自动翻页和专注模式。
-- **慢练**　以 25%–200% 速度演示，音高保持不变。可启用预备拍、节拍器和静音练习。拖选小节建立 A–B 循环，可以整段连播，也能把每小节练 2–4 遍再自动前进。可设置每轮提速，练到原速为止。
-- **指板**　标准六弦调弦，支持变调夹、左手镜像、建议指序和下一音预告。点击没有预告的弦位可听单音。
-- **听音练习**　调音器可播标准参考音，或通过麦克风测音。「演奏跟随 → 逐音练习」等待音高稳定后再前进。该练习遇到和弦时只检查最高音。麦克风需要手动开启，应用不保存录音。
-- **复习**　收藏曲目、标记难点、保存小节笔记和上次播放位置，查看七天练习时长、循环次数及每日目标。
-
-| 小节循环 | 调音器 |
+| 操作 | 支持的格式 |
 | --- | --- |
-| ![区间和提速](docs/images/m-loop.png) | ![调音器](docs/images/m-tuner.png) |
+| 音频转谱 | MP3、WAV、FLAC、M4A、AAC、WMA、AIFF、含可解码音轨的 MP4 |
+| 打开曲谱 | Guitar Pro（GP3、GP4、GP5、GPX、GP）、MusicXML（XML、MXL、MusicXML）、MIDI、FRET |
+| 导出 | 原生 `.fret`、带弦品的 MusicXML、MIDI、WAV 演示 |
 
-## 导入和纠错
+单次可导入最长 20 分钟的单声道或双声道录音，部分格式依赖 Windows 媒体组件。**独奏或单独的吉他音轨效果更好**。混音中的人声、鼓和贝斯会影响识别，同一音高也可能有多种指法。短片段可能只生成一种方案。可用[《海岸晨光》示例音频](samples/海岸晨光.mp3)试一遍。
 
-音频支持 MP3、WAV、FLAC、M4A、AAC、WMA、AIFF 和带可解码音轨的 MP4。单次最长 20 分钟，支持单声道及双声道。部分容器依赖本机 Windows 媒体组件。自动估算速度和拍号，整理出均衡指弹、主旋律、较完整的和声或不同把位的候选谱。默认选中最高匹配分的方案。重复版本会合并，极短或单音片段有时只有一种可演奏的谱。
+<details>
+<summary>查看曲谱编辑器、练习工具与格式限制</summary>
 
-![识谱候选方案和原音对照](docs/images/transcribed.png)
+![按弦输入、调整时值和同音换弦](docs/images/m-edit.png)
 
-**适用范围**　独奏、单独的吉他音轨最适合。复杂混音中的人声、贝斯或鼓可能影响检测。左右声道差分只会抑制两边相同的声音。同音往往对应多个弦品，程序无法仅凭音高知道原演奏者的手位。识谱结果需要试听校对。可调 BPM 和拍号后重新排谱，也可直接更正音符并换弦。
+- **编辑**　支持按弦输入、和弦、同音换弦、小节增删复制和撤销重做。练习谱采用标准六弦调弦、固定速度和拍号，以十六分音符为一格。多声部、跨小节延音和复杂技巧会简化，请保留原工程。
+- **读谱**　可单看五线谱或六线谱，也可同时显示。支持手动和自动翻页、变调夹、左手镜像及建议指序。
+- **慢练**　以 25%–200% 速度播放，音高不变。可开启节拍器、预备拍或静音练习。拖选小节做区间循环，选择每节练 2–4 遍再前进，或逐轮提速到原速。
+- **听音**　调音器可播放参考音或通过麦克风测音。按 **T** 选「逐音练习」，音高稳定后再前进，遇到和弦只检查最高音。
+- **复习**　按 **B** 标记难点，按 **N** 记笔记。曲谱库保留收藏和上次播放位置，练习记录显示近七天时长、循环次数和每日目标。
 
-- 读入 `.gp3`、`.gp4`、`.gp5`、`.gpx`、`.gp`、`.musicxml`、`.mxl`、`.xml`、`.mid`、`.midi` 和本程序的 `.fret`。
-- 编辑器支持按弦输入、和弦、时值、小节增删复制、同音换弦与撤销重做。可导出原生曲谱、带弦品的 MusicXML、MIDI 或 WAV 演示。
-- 练习谱采用一条时间线，每格为十六分音符，同一起音可以有多弦和音。多声部、复杂技巧、跨小节延音和自由速度会简化。中途换拍的曲目建议分段。请保留原工程。
+| 小节循环与提速 | 调音器 |
+| --- | --- |
+| ![每节遍数与逐轮提速](docs/images/m-loop.png) | ![六根弦的参考音和音高检测](docs/images/m-tuner.png) |
 
-![编辑器](docs/images/m-edit.png)
+</details>
 
-## 数据保存在本机
+## 曲谱库与备份
 
-普通模式的默认目录是 `%LOCALAPPDATA%\FretStudio\Library`。用 `--portable` 启动时，默认目录为程序旁的 `FretStudioData\Library`。命令行还支持 `--minimized`。更改数据目录时可完整复制到新目录，或打开一个现有曲谱库。切换不会删除原目录。
+在「设置 → 数据保存目录」中可把整个曲谱库复制到其他磁盘，或打开已有库。切换后原目录会保留。备份时请先关闭程序，再复制整个库。
 
+<details>
+<summary>查看默认目录、便携模式和文件说明</summary>
+
+- 默认目录为 `%LOCALAPPDATA%\FretStudio\Library`。使用 `便携启动.cmd` 或 `--portable` 时，默认目录为程序旁的 `FretStudioData\Library`。另支持 `--minimized` 启动。
 - `FretStudio.library.json` 保存曲谱索引、练习记录、偏好、收藏和书签。
-- `scores/*.fret` 独立保存曲谱和笔记。演示由曲谱现场合成，无需保留原音频。
-- `archive/` 保存已移出的曲谱。导入其中的 `.fret` 可以取回曲目。
-- 日常写入先落临时文件再替换，保留前一个版本的 `.bak`。换盘前建议关闭程序后备份整个库。
+- `scores/*.fret` 独立保存曲谱与笔记。演示由曲谱实时合成，无需保留原音频。
+- `archive/` 保存移出的曲谱，可重新导入其中的 `.fret`。日常写入先写临时文件再替换，保留上一版的 `.bak`。
 
 ![深色练习室](docs/images/dark.png)
 
-## 从源码构建
+</details>
 
-需要 .NET SDK 10.0.405 或同一功能带的较新补丁。打包脚本使用 Python 3.10 以上版本和标准库。资源已在源码内，普通构建无需重新下载模型、素材或安装 Python 科学计算包。
+## 开发与验证
+
+[上手与快捷键](docs/QuickStart.md) · [设计与项目参考](docs/Design.md) · [识谱和平台测试](docs/Verification.md) · [演奏跟随实测](docs/Following.md)
+
+<details>
+<summary>从源码构建、测试与打包</summary>
+
+使用 .NET SDK 10.0.405 或同一功能带的较新补丁。模型、采样和字体已在仓库中。最后一条命令需要 Windows 桌面环境。
 
 ```powershell
 dotnet restore FretStudio.slnx --locked-mode
@@ -99,13 +161,14 @@ dotnet run --project tests/FretStudio.Tests -c Release --no-build
 dotnet run --project src/FretStudio -c Release --no-build
 ```
 
-最后一行需要 Windows 桌面环境。执行 `python tools/release.py` 可在本机生成两种架构的独立 EXE、ZIP、源码包和 SHA-256 清单。脚本在 Windows 上会额外执行界面和当前架构 EXE 的启动检查。跨平台编译仍需在 Windows 上验收。
+用 Python 3.10 以上版本执行 `python tools/release.py`，在 `dist/` 生成两个架构的 EXE、ZIP、源码包和 SHA-256 清单。脚本使用 Python 标准库，在 Windows 上会额外检查桌面界面和当前架构 EXE 的启动。跨平台编译后仍需在 Windows 上验收。
 
-本地构建结果位于 `dist/`，脚本不会向远程推送代码。[Windows Release 工作流](.github/workflows/release.yml) 支持两种方式。
+[Windows Release 工作流](.github/workflows/release.yml)可手动构建，勾选 `draft` 会创建发布草稿。推送正式版本标签时，工作流会在 Linux 上交叉编译并运行核心测试。发布前需在 `docs/releases/` 准备与标签同名的更新说明和经 Windows 验收的[两份 EXE 校验值](docs/releases/v1.3.0.txt)。版本号须与 `Directory.Build.props` 一致。
 
-- 在 Actions 手动运行时，Windows 运行器完成构建与桌面检查。默认只输出构建产物，勾选 `draft` 会创建发布草稿。
-- 推送形如 `v1.3.0` 的正式版本标签时，工作流在 Linux 上交叉编译并运行核心测试。发布前须在 `docs/releases/` 准备同名的更新说明和经 Windows 验收的两份 EXE 校验值，格式见 [v1.3.0.txt](docs/releases/v1.3.0.txt)。标签版本与 `Directory.Build.props` 一致、校验通过后才会发布。
+</details>
 
-## 组件与素材
+## 许可证
 
-应用界面、曲谱结构、排版、配指、编辑器、练习播放器及教学逻辑在此项目中实现。识谱使用重新打包的 [Spotify Basic Pitch 模型参数](https://github.com/spotify/basic-pitch)，已有曲谱读取使用 [alphaTab](https://github.com/CoderLine/alphaTab)，音频设备接入使用 [NAudio](https://github.com/naudio/NAudio)。各组件和素材的来源、修改说明与许可证在 [third-party](third-party/Attribution.txt) 及应用「设置 → 关于弦页」中。
+弦页的原创代码与文档采用 [MIT 许可证](LICENSE)。
+
+[Spotify Basic Pitch](https://github.com/spotify/basic-pitch) 的模型参数、[alphaTab](https://github.com/CoderLine/alphaTab)、[NAudio](https://github.com/naudio/NAudio)、字体、图标和音色采样等第三方组件与素材各自保留原有许可。详见[来源与修改说明](third-party/Attribution.txt)和[第三方许可文件](third-party/)。

@@ -5,6 +5,7 @@ third-party/*.txt -text whitespace=cr-at-eol,-blank-at-eof
 *.pcm binary
 *.bin binary
 *.png binary
+*.gif binary
 *.onnx binary
 *.ico binary
 *.mp3 binary

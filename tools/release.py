@@ -77,6 +77,9 @@ def sources():
                 continue
             if set(file.relative_to(ROOT).parts) & {'bin', 'obj', '__pycache__', '.vs', '.idea'}:
                 continue
+            if file.parent == ROOT / 'docs/media' and file.suffix.lower() in {'.gif', '.mp4'}:
+                yield file
+                continue
             if file.suffix.lower() in {'.cs', '.xaml', '.csproj', '.bin', '.otf', '.png', '.ico', '.manifest',
                                        '.py', '.ps1', '.yml', '.txt', '.md', '.mp3', '.mid', '.musicxml', '.fret',
                                        '.csv'} or file.name in {'icons.json', 'packages.lock.json'}:
