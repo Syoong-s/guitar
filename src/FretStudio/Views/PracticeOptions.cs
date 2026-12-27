@@ -184,6 +184,7 @@ internal sealed partial class MainWindow
     {
         var mode = new Segments(["音名", "品位", "圆点", "左手指序"], Prefs.BoardLabels, 13);
         var effect = new Segments(["渐显", "流光", "透视"], Prefs.BoardEffect, 13);
+        var smart = Switch("智能跟随指板", Prefs.SmartFretboard);
         var next = Switch("预告下一音", Prefs.PreviewNext);
         var range = new Segments(["近", "标准", "远"], Prefs.LookAhead, 13);
         var mirror = Switch("左手模式", Prefs.LeftHanded);
@@ -193,6 +194,7 @@ internal sealed partial class MainWindow
         AutomationProperties.SetName(preview, "一体指板动效示例");
         var example = new Score
         {
+            Bpm = 90,
             Bars =
             [
                 new Bar
@@ -201,15 +203,23 @@ internal sealed partial class MainWindow
                     [
                         new(0, 4, [new(5, 3), new(2, 1), new(1, 0)]),
                         new(4, 4, [new(2, 1), new(3, 0)]),
-                        new(8, 2, [new(4, 2)]),
-                        new(10, 2, [new(3, 0)]),
-                        new(12, 2, [new(1, 3)]),
-                        new(14, 2, [new(5, 2)]),
+                        new(8, 4, [new(4, 2)]),
+                        new(12, 4, [new(3, 0)]),
+                    ],
+                },
+                new Bar
+                {
+                    Hits =
+                    [
+                        new(0, 4, [new(2, 13), new(1, 12)]),
+                        new(4, 4, [new(1, 15)]),
+                        new(8, 4, [new(1, 12)]),
+                        new(12, 4, [new(2, 13)]),
                     ],
                 },
             ],
         };
-        var settings = new PlayOptions(LoopFrom: 0, LoopTo: 0);
+        var settings = new PlayOptions();
         void DrawPreview(double progress) =>
             preview.Update(
                 example,
@@ -222,7 +232,8 @@ internal sealed partial class MainWindow
                 next.IsChecked == true,
                 mode.Index,
                 effect.Index,
-                null
+                null,
+                smart.IsChecked == true
             );
         const double sample = 2.5;
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
@@ -237,11 +248,16 @@ internal sealed partial class MainWindow
         {
             // A one-shot illustration. It has no connection to the audio
             // engine, to the open score, or to the microphone.
-            double step = time.Elapsed.TotalSeconds * 6;
-            if (step >= 16 + sample || !preview.IsVisible || WindowState == WindowState.Minimized)
+            double step = time.Elapsed.TotalSeconds * example.Bpm / 15;
+            if (!preview.IsVisible || WindowState == WindowState.Minimized)
                 Rest();
+            else if (step >= example.TotalSteps)
+            {
+                timer.Stop();
+                DrawPreview(example.TotalSteps - .01);
+            }
             else
-                DrawPreview(step % 16);
+                DrawPreview(step);
         };
         void Replay()
         {
@@ -250,23 +266,26 @@ internal sealed partial class MainWindow
             timer.Start();
         }
         var replay = IBtn("play-fill", "预览指板动效", Replay, 14, 28);
-        effect.Changed += _ =>
+        void PreviewChange()
         {
             if (SystemParameters.ClientAreaAnimation)
                 Replay();
             else
                 Rest();
-        };
+        }
+        effect.Changed += _ => PreviewChange();
         range.Changed += _ => Rest();
         mode.Changed += _ => Rest();
         mirror.Click += (_, _) => Rest();
         next.Click += (_, _) => Rest();
+        smart.Click += (_, _) => PreviewChange();
         Rest();
         var body = V(
             Between(H(Txt("一体指板动效", 14, "Text", true).Center(), replay.Space(5)), effect).Space(b: 10),
             preview,
             Para("实心是当前音，圆环合拢时拨弦。实心外再出现一圈，表示原位再拨。", 12).Space(t: 8, b: 13),
             Line(),
+            Option("智能跟随指板", "一体视图提前换把，关闭后固定显示整段。", smart),
             Option("指板标记", "", mode),
             Para("指序为建议指法。1–4 依次为食指、中指、无名指和小指，0 表示空弦。", 12).Space(b: 12),
             Line(),
@@ -280,6 +299,7 @@ internal sealed partial class MainWindow
             {
                 Prefs.BoardLabels = mode.Index;
                 Prefs.BoardEffect = effect.Index;
+                Prefs.SmartFretboard = smart.IsChecked == true;
                 Prefs.LookAhead = range.Index;
                 Prefs.LeftHanded = mirror.IsChecked == true;
                 Prefs.PreviewNext = next.IsChecked == true;

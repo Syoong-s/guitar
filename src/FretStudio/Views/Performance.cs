@@ -11,7 +11,8 @@ internal sealed partial class MainWindow
     LiveInput? liveSession;
     int lastEvent,
         lastRound;
-    double liveFraction;
+    double liveFraction,
+        liveTime;
     TrackingState? lastStatus;
     int lastTempo;
     internal LiveInput? Performance => liveSession;
@@ -251,7 +252,7 @@ internal sealed partial class MainWindow
         endMic = EndPerformance;
         lastEvent = -1;
         lastStatus = null;
-        liveFraction = lastRound = 0;
+        liveTime = liveFraction = lastRound = 0;
         lastTempo = -1;
         scoreView!.Overlap(config.Overlap);
         SetCoach("结束跟随");
@@ -266,6 +267,7 @@ internal sealed partial class MainWindow
             return;
         var position = liveSession.Position;
         liveFraction = position.Fraction;
+        liveTime = position.AudioTime;
         if (position.Events != lastEvent)
         {
             lastEvent = position.Events;

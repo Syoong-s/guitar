@@ -322,7 +322,10 @@ internal sealed partial class MainWindow
                 Prefs.PreviewNext,
                 Prefs.BoardLabels,
                 Prefs.BoardEffect,
-                previewTone
+                previewTone,
+                Prefs.SmartFretboard,
+                liveSession == null ? null : liveTime,
+                state.Running
             );
         if (waterfall?.Visibility != Visibility.Visible)
             return;

@@ -145,7 +145,11 @@ static partial class Program
         using (var library = new Library(path))
         {
             var prefs = library.Settings;
-            Check(prefs.BoardView == 0 && prefs.BoardEffect == 1 && prefs.PreviewNext, "integrated board default");
+            Check(
+                prefs.BoardView == 0 && prefs.BoardEffect == 1 && prefs.PreviewNext && prefs.SmartFretboard,
+                "integrated board default"
+            );
+            prefs.SmartFretboard = false;
             prefs.BoardEffect = 2;
             prefs.BoardView = 3;
             prefs.LeftHanded = true;
@@ -155,7 +159,7 @@ static partial class Program
         {
             var prefs = library.Settings;
             Check(
-                prefs is { BoardView: 3, BoardEffect: 2, LeftHanded: true },
+                prefs is { BoardView: 3, BoardEffect: 2, LeftHanded: true, SmartFretboard: false },
                 "independent board preferences persist"
             );
             prefs.BoardEffect = -17;

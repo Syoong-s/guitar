@@ -54,9 +54,10 @@ internal static partial class Program
         w.BoardDialog();
         Pump();
         var example = Tree(Sheet()).OfType<GuidedFretboard>().Single();
+        Check(example.FirstFret == 1 && example.LastFret <= 9, "preview starts close up");
         Click("渐显");
         Click("预览指板动效");
-        WaitUntil(() => example.Position > .45, "motion preview did not run");
+        WaitUntil(() => example.FirstFret > 6 && example.LastFret >= 15, "preview missed high position");
         w.CancelModal();
         var stopped = example.Position;
         Check(

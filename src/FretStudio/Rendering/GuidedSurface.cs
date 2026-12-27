@@ -22,7 +22,13 @@ internal sealed partial class GuidedFretboard
     static readonly Pen HeaderRule = S.Stroke(Theme.Make("#23000000"), 1),
         StringGlint = S.Stroke(Theme.Make("#50F1F4FA"), .55),
         PinEdge = S.Stroke(Theme.Make("#22414F69"), 1.15),
-        CueKey = S.Stroke(S.Paper, 1.4);
+        CueKey = S.Stroke(S.Paper, 1.4),
+        FretShadow = S.Stroke(StringShade, 2.3),
+        FretFace = S.Stroke(Post, 1.6),
+        FretShine = S.Stroke(PostEdge, .8),
+        NutShadow = S.Stroke(StringShade, 5),
+        NutFace = S.Stroke(NutBright, 3.4),
+        NutShine = S.Stroke(S.Paper, .9);
     static readonly Pen[] Wire = Enumerable
         .Range(0, 7)
         .Select(s => S.Stroke(S.Alpha(S.Color[s], 111), .8 + .19 * s))
@@ -42,46 +48,70 @@ internal sealed partial class GuidedFretboard
         dc.DrawRectangle(Glass, null, new Rect(RenderSize));
         double top = firstRow - .49 * row,
             bottom = Y(6) + .49 * row;
-        double labelY = bottom + (h - bottom) * .47;
         Point EdgeAt(double u, double y) => new(Project(u, y), y);
-        void WireAt(double x, double weight, Brush color) =>
-            dc.DrawLine(S.Stroke(color, weight), EdgeAt(x, top), EdgeAt(x, bottom));
-        void Panel(double a, double b, Brush color) =>
-            dc.DrawGeometry(
-                color,
-                null,
-                Shape(EdgeAt(a, top), EdgeAt(b, top), EdgeAt(b, bottom), EdgeAt(a, bottom))
-            );
+        Geometry Panel(double a, double b) =>
+            Shape(EdgeAt(a, top), EdgeAt(b, top), EdgeAt(b, bottom), EdgeAt(a, bottom));
         if (header > 0)
         {
             dc.DrawRectangle(OpenTint, null, new Rect(0, 0, w, header));
             Line(dc, HeaderRule, 0, header, w, header);
         }
-        Panel(gutter, edges[0], OpenTint);
-        double size = Math.Clamp(row * .6, 10.75, 14);
-        bool compact = edges[frets] - edges[frets - 1] < 21;
-        for (int f = 0; f <= frets; f++)
+        dc.DrawGeometry(OpenTint, null, Panel(gutter, nut));
+        frettedArea = Panel(nut, end);
+        double labelY = bottom + (h - bottom) * .47;
+        Label(dc, Numbers[0], Math.Clamp(row * .6, 10.75, 13), S.Paper, Project(Middle(0), bottom), labelY, dpi);
+    }
+
+    // All contact points use the same fractional boundaries as Hit and
+    // Center. The strings and open notes are drawn on separate frozen layers.
+    void PaintPosts(DrawingContext dc)
+    {
+        double top = firstRow - .49 * row,
+            bottom = Y(6) + .49 * row;
+        double labelY = bottom + (ActualHeight - bottom) * .47;
+        void WireAt(double x, Pen pen) => Line(dc, pen, Project(x, top), top, Project(x, bottom), bottom);
+        void PostAt(double x)
         {
-            int fret = f == 0 ? 0 : start + f;
-            double x = edges[f],
-                mid = Middle(fret);
-            if (f == 0 && start == 0)
+            WireAt(x + .9, FretShadow);
+            WireAt(x, FretFace);
+            WireAt(x - .6, FretShine);
+        }
+        PostAt(nut);
+        PostAt(end);
+        if (window.Left < .6)
+        {
+            dc.PushOpacity(Math.Clamp(1 - window.Left / .6, 0, 1));
+            WireAt(nut + 1, NutShadow);
+            WireAt(nut, NutFace);
+            WireAt(nut - .85, NutShine);
+            dc.Pop();
+        }
+
+        double spacing = (end - nut) * .82 / window.Width;
+        double r = Math.Clamp(row * .16, 2.2, 5);
+        int size = (int)Math.Round(Math.Clamp(row * .6, 10.75, 13));
+        for (int fret = Math.Max(1, (int)window.Left + 1); fret <= Math.Min(24 - capo, window.Right + 1); fret++)
+        {
+            double x = edges[fret];
+            double wire = Math.Clamp(Math.Min(x - nut, end - x) / 10, 0, 1);
+            if (wire > .001)
             {
-                WireAt(x + 1, 5, StringShade);
-                WireAt(x, 3.4, NutBright);
-                WireAt(x - .85, .9, S.Paper);
+                if (wire < 1)
+                    dc.PushOpacity(wire);
+                PostAt(x);
+                if (wire < 1)
+                    dc.Pop();
             }
-            else
-            {
-                WireAt(x + .9, 2.3, StringShade);
-                WireAt(x, 1.6, Post);
-                WireAt(x - .6, .8, PostEdge);
-            }
-            bool inlay = f != 0 && (fret + capo) % 12 is 3 or 5 or 7 or 9 or 0;
+            double opacity = VisibilityOf(fret);
+            if (opacity < .001)
+                continue;
+            if (opacity < 1)
+                dc.PushOpacity(opacity);
+            double mid = Middle(fret);
+            bool inlay = (fret + capo) % 12 is 3 or 5 or 7 or 9 or 0;
             if (inlay)
             {
-                double r = Math.Clamp(row * .16, 2.2, 5);
-                void Dot(double y) => dc.DrawEllipse(Pin, PinEdge, EdgeAt(mid, y), r, r);
+                void Dot(double y) => dc.DrawEllipse(Pin, PinEdge, new(Project(mid, y), y), r, r);
                 if ((fret + capo) % 12 == 0)
                 {
                     Dot(Y(2) + row / 2);
@@ -90,23 +120,29 @@ internal sealed partial class GuidedFretboard
                 else
                     Dot(Y(3) + row / 2);
             }
-            if (!compact || fret % 2 == 0)
-                Label(
-                    dc,
-                    Numbers[fret],
-                    compact ? 10 : Math.Clamp(size, 10, 13),
-                    inlay || f == 0 ? S.Paper : S.Label,
-                    Project(mid, bottom),
-                    labelY,
-                    dpi,
-                    inlay
-                );
+            double ink = fret % 2 == 0 ? 1 : Math.Clamp((spacing - 15) / 6, 0, 1);
+            if (ink > 0)
+            {
+                if (ink < 1)
+                    dc.PushOpacity(ink);
+                Glyph(dc, Numbers[fret], size, inlay ? S.Paper : S.Label, new(Project(mid, bottom), labelY), inlay);
+                if (ink < 1)
+                    dc.Pop();
+            }
+            if (opacity < 1)
+                dc.Pop();
         }
+    }
+
+    void PaintStrings(DrawingContext dc)
+    {
+        double w = ActualWidth;
+        double size = Math.Clamp(row * .6, 10.75, 14);
         for (int s = 1; s <= 6; s++)
         {
             double y = Y(s);
             double begin = Project(gutter, y),
-                finish = Project(edges[frets], y);
+                finish = Project(end, y);
             var underneath = S.Stroke(StringShade, Wire[s].Thickness + .8);
             Line(dc, underneath, begin, y + 1.18, finish, y + 1.18);
             Line(dc, Wire[s], begin, y, finish, y);

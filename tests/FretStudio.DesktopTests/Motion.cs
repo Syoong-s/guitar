@@ -172,12 +172,17 @@ internal static partial class Program
 
     // Exercise real WPF layout, score invalidation and drawing commands in
     // a hidden window. This measures CPU preparation, not GPU/display FPS.
-    static void MotionProfile(bool split)
+    static void MotionProfile(bool split, bool? smart = null)
     {
-        PrepareSong();
-        if (split)
-            w.ChangeBoardMode(3);
-        w.ToggleStage();
+        if (smart is bool follow)
+            PrepareShifts(follow);
+        else
+        {
+            PrepareSong();
+            if (split)
+                w.ChangeBoardMode(3);
+            w.ToggleStage();
+        }
         using var host = Process.GetCurrentProcess();
         var samples = new float[Player.Rate / 60];
         void DrawFrame()

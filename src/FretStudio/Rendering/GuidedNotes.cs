@@ -62,7 +62,7 @@ internal sealed partial class GuidedFretboard
         })
         .ToArray();
 
-    readonly Dictionary<(string Value, int Size, int Ink, Point At), DrawingGroup> glyphs = [];
+    readonly Dictionary<(string Value, int Size, Brush Ink, bool Bold), DrawingImage> glyphs = [];
     readonly Dictionary<Hit, int[]> handCache = [];
 
     int[] Hand(FretCue cue)
@@ -92,10 +92,18 @@ internal sealed partial class GuidedFretboard
                 uint bit = 1u << tone.Fret;
                 if ((occupied[tone.String] & bit) != 0)
                     continue;
+                double opacity = VisibilityOf(tone.Fret);
+                if (opacity < .001)
+                    continue;
                 occupied[tone.String] |= bit;
                 bool repeats = cue.Depth == 0 && visible.Length > 1 && visible[1].Hit.Notes.AsSpan().Contains(tone);
-                if (cue.Depth > 0)
+                if (cue.Depth > 0 && opacity >= .5)
                     targets[targetCount++] = (tone, cue.Bar, cue.Hit.Step);
+                if (opacity < 1)
+                {
+                    dc.PushClip(frettedArea);
+                    dc.PushOpacity(opacity);
+                }
                 PaintTone(
                     dc,
                     tone,
@@ -104,24 +112,36 @@ internal sealed partial class GuidedFretboard
                     repeats,
                     fingers
                 );
+                if (opacity < 1)
+                {
+                    dc.Pop();
+                    dc.Pop();
+                }
             }
         }
     }
 
-    void Glyph(DrawingContext dc, string value, double r, int color, Point pt)
+    // Reuse vector text at arbitrary fractional positions. A moving fret
+    // must never make its screen coordinate part of the glyph cache key.
+    void Glyph(DrawingContext dc, string value, int size, Brush color, Point pt, bool bold = true)
     {
-        int size = Math.Clamp((int)Math.Round(r * (value.Length > 1 ? 1.04 : 1.33)), 8, 18);
-        if (!glyphs.TryGetValue((value, size, color, pt), out var glyph))
+        double pad = size * 1.4;
+        var key = (value, size, color, bold);
+        if (!glyphs.TryGetValue(key, out var glyph))
         {
-            glyph = new DrawingGroup();
-            using (var g = glyph.Open())
-                Label(g, value, size, color == 0 ? S.Ink : S.Color[color], pt.X, pt.Y - .42, dpi, true);
+            var group = new DrawingGroup();
+            using (var g = group.Open())
+            {
+                g.DrawRectangle(Brushes.Transparent, null, new Rect(-pad, -pad, 2 * pad, 2 * pad));
+                Label(g, value, size, color, 0, 0, dpi, bold);
+            }
+            glyph = new DrawingImage(group);
             glyph.Freeze();
             if (glyphs.Count >= 192)
                 glyphs.Clear();
-            glyphs.Add((value, size, color, pt), glyph);
+            glyphs.Add(key, glyph);
         }
-        dc.DrawDrawing(glyph);
+        dc.DrawImage(glyph, new Rect(pt.X - pad, pt.Y - pad, 2 * pad, 2 * pad));
     }
 
     static void Clockwise(DrawingContext dc, Point p, double r, int s, double progress)
@@ -138,7 +158,7 @@ internal sealed partial class GuidedFretboard
     void Approach(DrawingContext dc, Tone tone, Point p, double phase, bool sounding)
     {
         int s = tone.String;
-        double edge = tone.Fret == 0 ? edges[0] : edges[tone.Fret - start];
+        double edge = tone.Fret == 0 ? nut : edges[tone.Fret];
         double half = (edge - Middle(tone.Fret)) * Scale(p.Y) - 2;
         double available = half - radius;
         if (available < 5)
@@ -226,6 +246,9 @@ internal sealed partial class GuidedFretboard
             _ => Numbers[tone.Fret],
         };
         if (value.Length > 0 && r >= 5.25)
-            Glyph(dc, value, r, active ? 0 : s, p);
+        {
+            int size = Math.Clamp((int)Math.Round(r * (value.Length > 1 ? 1.04 : 1.33)), 8, 18);
+            Glyph(dc, value, size, active ? S.Ink : S.Color[s], new(p.X, p.Y - .42));
+        }
     }
 }

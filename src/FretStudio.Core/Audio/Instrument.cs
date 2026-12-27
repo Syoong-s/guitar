@@ -339,7 +339,7 @@ public sealed class Player
         clickIndex = 0;
     }
 
-    void Trigger()
+    void ResolveBar()
     {
         // Keep the fractional overshoot so bar-by-bar practice never slips
         // against the metronome. Increase speed only after the entire range.
@@ -369,14 +369,20 @@ public sealed class Player
             if (options.Increase > 0 && options.Speed < 1)
                 options = options with { Speed = Math.Min(1, options.Speed + options.Increase / 100.0) };
         }
-        int bar = next / score.BarSize,
-            step = next % score.BarSize;
-        playingBar = bar;
+        playingBar = next / score.BarSize;
+    }
+
+    void Trigger()
+    {
+        ResolveBar();
+        if (!running)
+            return;
+        int step = next % score.BarSize;
         if (options.Click && step % score.Pulse == 0)
             Tick(step == 0);
         if (!options.MuteGuitar)
         {
-            foreach (var h in score.Bars[bar].Hits)
+            foreach (var h in score.Bars[playingBar].Hits)
                 if (h.Step == step)
                 {
                     Strike(h, h.Length);
@@ -427,6 +433,11 @@ public sealed class Player
                 output[i] = sample / (1 + .32f * Math.Abs(sample));
                 output[i] = Math.Clamp(output[i], -1, 1);
             }
+            // A buffer can end exactly on a repeat. Publish the new step
+            // and pass together so the display never visits the following
+            // measure for one frame. Leave the attack for the next sample.
+            if (running && count == 0 && options.Loop && position >= next)
+                ResolveBar();
         }
     }
 

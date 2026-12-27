@@ -53,7 +53,8 @@ try {
         ($updated.marks -join ',') -ne '2,6') { throw 'Practice data lost' }
     if (!$current.settings.dark -or !$current.settings.leftHanded -or $current.settings.volume -ne 0.29 -or
         $current.settings.boardView -ne 0 -or $current.settings.boardEffect -ne 1 -or $current.settings.lookAhead -ne 1 -or
-        !$current.settings.autoLocate -or !$current.settings.overlapPages) { throw 'Unexpected preferences' }
+        !$current.settings.autoLocate -or !$current.settings.overlapPages -or
+        !$current.settings.smartFretboard) { throw 'Unexpected preferences' }
     if (Compare-Object $before @(Get-FretPracticeChecksums)) { throw 'Song content changed' }
     Write-Host 'PASS portable upgrade, song checksums, resume, speed, favorites, markers and preferences'
 } finally {

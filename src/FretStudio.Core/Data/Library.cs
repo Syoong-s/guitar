@@ -72,6 +72,7 @@ public sealed record Preferences
     public bool PreviewNext { get; set; } = true;
     public int BoardView { get; set; }
     public int BoardEffect { get; set; } = 1;
+    public bool SmartFretboard { get; set; } = true;
     public int LookAhead { get; set; } = 1;
     public bool AutoLocate { get; set; } = true;
     public bool OverlapPages { get; set; } = true;

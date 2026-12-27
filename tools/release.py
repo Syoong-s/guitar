@@ -38,6 +38,8 @@ def build():
             '-c', 'Release', '--no-build', '--', screens)
         run('dotnet', 'run', '--project', 'tests/FretStudio.DesktopTests',
             '-c', 'Release', '--no-build', '--', screens, 'primer')
+        run('dotnet', 'run', '--project', 'tests/FretStudio.DesktopTests',
+            '-c', 'Release', '--no-build', '--', screens, 'shifts')
     for rid in ARCHES:
         run('dotnet', 'publish', 'src/FretStudio', '-c', 'Release', '-r', rid,
             '--self-contained', 'true', '-o', ART / rid, '-p:RestoreLockedMode=true')
@@ -97,7 +99,8 @@ def package(directory):
             package.write(ROOT / 'LICENSE', 'LICENSE')
             package.write(ROOT / 'docs/QuickStart.md', '快速上手.md')
             package.writestr('便携启动.cmd', '@echo off\r\nstart "" "%~dp0FretStudio.exe" --portable\r\n')
-            for example in ('海岸晨光.mp3', '海岸晨光.fret', '海岸晨光.mid', '海岸晨光.musicxml', '微光练习曲.fret'):
+            for example in ('海岸晨光.mp3', '海岸晨光.fret', '海岸晨光.mid', '海岸晨光.musicxml',
+                            '微光练习曲.fret', '越岭练习曲.fret'):
                 package.write(ROOT / 'samples' / example, '示例/' + example)
             for file in sorted((ROOT / 'third-party').glob('*.txt')):
                 package.write(file, 'third-party/' + file.name)

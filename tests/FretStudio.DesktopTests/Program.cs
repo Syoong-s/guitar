@@ -103,6 +103,10 @@ internal static partial class Program
                 AudioFixtures(sandbox);
             if (flags.Contains("movie"))
                 Film();
+            if (flags.Contains("shifts") || flags.Contains("shift-movie"))
+                ShiftDemo(flags.Contains("shift-movie"));
+            if (flags.Contains("shift-profile") || flags.Contains("fixed-profile"))
+                MotionProfile(false, flags.Contains("shift-profile"));
             if (flags.Contains("primer") || flags.Contains("primer-movie") || flags.Contains("primer-trials"))
                 Primer(flags.Contains("primer-movie"), flags.Contains("primer-trials"));
             if (flags.Contains("motion") || flags.Contains("split-motion"))

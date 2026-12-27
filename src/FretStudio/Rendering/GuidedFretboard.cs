@@ -3,8 +3,8 @@ using S = FretStudio.Rendering.StringPalette;
 
 namespace FretStudio.Rendering;
 
-/// <summary>All timing cues are anchored to playable cells. Only the visible
-/// attacks and the beat cursor change while the neck stays still.</summary>
+/// <summary>The fret wires, timing cues and hit tests share one projection.
+/// Open strings, the legend and the beat cursor stay in screen space.</summary>
 internal sealed partial class GuidedFretboard : FrameworkElement
 {
     readonly FretCues queue = new();
@@ -17,37 +17,42 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         style,
         mode,
         capo,
-        start,
-        frets,
         targetCount;
     int low,
-        high,
-        firstBar,
-        lastBar;
+        high;
     bool mirror,
         preview,
-        extendedForAudition;
+        smart;
+    FretMotion? motion;
+    FretWindow window,
+        planned;
     double dpi,
         header,
         row,
         firstRow,
         gutter,
+        nut,
+        end,
         radius,
         lead;
     Tone? hover,
         audition;
     DrawingGroup? neck,
+        strings,
+        posts,
         captions,
         ticks;
     int tickStep;
     RectangleGeometry? clip;
+    Geometry? frettedArea;
     int captionBar = -1,
         nextCaption = -1;
     public double Position { get; private set; }
     internal double Lead => lead;
     internal ReadOnlySpan<FretCue> Cues => queue.Visible;
-    internal int FirstFret => start + 1;
-    internal int LastFret => start + frets;
+    internal int FirstFret => (int)Math.Ceiling(window.Left - 1e-7) + 1;
+    internal int LastFret => (int)Math.Floor(window.Right + 1e-7);
+    internal FretWindow Window => window;
     internal int TargetCount => targetCount;
     internal int NextBar => queue.NextBar;
     public event Action<int, int>? Seek;
@@ -110,15 +115,35 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         bool showNext,
         int labels,
         int effect,
-        Tone? auditionTone
+        Tone? auditionTone,
+        bool smartView = true,
+        double? audioTime = null,
+        bool playing = false
     )
     {
         bool different = !ReferenceEquals(score, song);
         bool geometry = different || mirror != lefty || style != effect || capo != song.Capo || preview != showNext;
-        if (audition != auditionTone && (extendedForAudition || auditionTone is Tone cell && !OnNeck(cell)))
-            geometry = true;
+        bool passage =
+            different
+            || capo != song.Capo
+            || settings.LoopFrom != options.LoopFrom
+            || settings.LoopTo != options.LoopTo;
+        bool replan = passage || smart != smartView || settings.PlaysPerBar != options.PlaysPerBar;
+        if (replan)
+        {
+            smart = smartView;
+            if (passage)
+                ReadHand(song, settings);
+            // Narrow passages already fit the fixed board. Keep their
+            // exact layout and skip the motion plan altogether.
+            motion = smart && high - low + 1 > 9 ? new FretMotion(song, settings) : null;
+        }
+        else if (motion != null)
+            motion = motion.AtTempo(song, settings, Position, pass, playing);
+        var view = motion?.At(at, barPass, Math.Max(0, -preRoll), audioTime) ?? default;
         if (
             !geometry
+            && !replan
             && ReferenceEquals(options, settings)
             && Position == at
             && lead == preRoll
@@ -126,20 +151,10 @@ internal sealed partial class GuidedFretboard : FrameworkElement
             && range == lookAhead
             && mode == labels
             && audition == auditionTone
+            && planned == view
         )
             return;
-
-        bool inLoop =
-            settings.Loop && at >= settings.LoopFrom * song.BarSize && at < (settings.LoopTo + 1) * song.BarSize;
-        int first = inLoop ? settings.LoopFrom : 0,
-            last = inLoop ? settings.LoopTo : song.Bars.Count - 1;
-        if (different || firstBar != first || lastBar != last)
-        {
-            firstBar = first;
-            lastBar = last;
-            ReadHand(song);
-            geometry = true;
-        }
+        planned = view;
         if (geometry)
         {
             neck = null;
@@ -163,13 +178,13 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         InvalidateVisual();
     }
 
-    // Fit the entire selected passage once. A new chord or a page turn
-    // must not move a target as it arrives. A narrower A/B loop can zoom in.
-    void ReadHand(Score song)
+    void ReadHand(Score song, PlayOptions settings)
     {
         low = 25;
         high = 0;
-        for (int i = firstBar; i <= lastBar; i++)
+        int first = settings.Loop ? settings.LoopFrom : 0;
+        int last = settings.Loop ? settings.LoopTo : song.Bars.Count - 1;
+        for (int i = first; i <= last; i++)
             foreach (var hit in song.Bars[i].Hits)
             foreach (var t in hit.Notes)
             {
@@ -180,23 +195,19 @@ internal sealed partial class GuidedFretboard : FrameworkElement
             }
     }
 
-    void FitHand()
+    FretWindow FitHand()
     {
         int typical = ActualWidth < 1020 ? 6 : 7;
-        frets = Math.Min(24 - capo, Math.Max(typical, high - low + 1));
+        int frets = Math.Min(24 - capo, Math.Max(typical, high - low + 1));
         int left = high <= frets ? 0 : Math.Min(low - 1, high - frets + 2);
-        start = Math.Clamp(left, 0, 24 - capo - frets);
+        int start = Math.Clamp(left, 0, 24 - capo - frets);
+        var view = motion != null ? planned : new FretWindow(start, start + frets);
         // A preview may start on a spare fret at the edge of a wide
         // layout, or come from the static board. Keep its cell through a
         // resize, then restore the normal extent when the preview ends.
-        extendedForAudition = false;
-        if (audition is Tone cell && !OnNeck(cell))
-        {
-            int end = Math.Max(LastFret, cell.Fret);
-            start = Math.Min(start, cell.Fret - 1);
-            frets = end - start;
-            extendedForAudition = true;
-        }
+        if (audition is Tone { Fret: > 0 } cell)
+            view = new(Math.Min(view.Left, cell.Fret - 1), Math.Max(view.Right, cell.Fret));
+        return view;
     }
 
     bool OnNeck(Tone tone) => tone.Fret == 0 || tone.Fret >= FirstFret && tone.Fret <= LastFret;
@@ -211,8 +222,12 @@ internal sealed partial class GuidedFretboard : FrameworkElement
 
     double At(double x, double y) => (X(x) - ActualWidth * .5) / Scale(y) + ActualWidth * .5;
 
-    double Middle(int fret) =>
-        fret == 0 ? (gutter + edges[0]) * .5 : (edges[fret - start - 1] + edges[fret - start]) * .5;
+    double Middle(int fret) => fret == 0 ? (gutter + nut) * .5 : (edges[fret - 1] + edges[fret]) * .5;
+
+    // Fade partial cells at the margins. Do not let a cropped position
+    // intrude into the permanently visible open-string column.
+    double VisibilityOf(int fret) =>
+        fret == 0 ? 1 : Math.Clamp((Math.Min(fret - window.Left, window.Right - fret + 1) - .65) / .35, 0, 1);
 
     internal Point Center(Tone tone)
     {
@@ -228,17 +243,32 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         if (s < 1 || s > 6)
             return null;
         double x = At(p.X, p.Y);
-        if (x < gutter || x > edges[frets])
+        if (x < gutter || x > end)
             return null;
-        for (int i = 0; i <= frets; i++)
+        if (x <= nut)
+            return new Tone(s, 0);
+        for (int i = Math.Max(1, (int)window.Left + 1); i <= 24 - capo; i++)
             if (x <= edges[i])
-                return new Tone(s, i == 0 ? 0 : start + i);
+                return VisibilityOf(i) >= .5 ? new Tone(s, i) : null;
         return null;
+    }
+
+    void ProjectFrets(FretWindow view)
+    {
+        window = view;
+        posts = null;
+        hover = null;
+        for (int i = 0; i <= 24 - capo; i++)
+        {
+            double x = (i - view.Left) / view.Width;
+            edges[i] = nut + (end - nut) * (x + .18 * x * (1 - x));
+        }
+        double narrow = (end - nut) / view.Width * (.82 + .18 / view.Width);
+        radius = Math.Min(Math.Min(row * .437, 20), narrow * .39);
     }
 
     void Prepare(double scaleFactor)
     {
-        FitHand();
         dpi = scaleFactor;
         double w = ActualWidth,
             h = ActualHeight;
@@ -248,14 +278,9 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         row = (h - header - footer - 2 * extra) / 6;
         firstRow = header + extra + row * .5;
         gutter = Math.Clamp(w * .065, 45, 70);
-        edges[0] = gutter + Math.Clamp(w * .078, 41, 90);
-        double width = w - edges[0] - Math.Clamp(w * .019, 10, 25);
-        for (int i = 1; i <= frets; i++)
-        {
-            double x = i / (double)frets;
-            edges[i] = edges[0] + width * (x + .18 * x * (1 - x));
-        }
-        radius = Math.Min(Math.Min(row * .437, 20), (edges[frets] - edges[frets - 1]) * .39);
+        nut = gutter + Math.Clamp(w * .078, 41, 90);
+        end = w - Math.Clamp(w * .019, 10, 25);
+        ProjectFrets(FitHand());
         clip = new RectangleGeometry(new Rect(RenderSize), 13, 13);
         clip.Freeze();
         captions = ticks = null;
@@ -264,6 +289,10 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         using (var dc = neck.Open())
             PaintNeck(dc);
         neck.Freeze();
+        strings = new DrawingGroup();
+        using (var dc = strings.Open())
+            PaintStrings(dc);
+        strings.Freeze();
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -274,8 +303,26 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         double scale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (neck == null || dpi != scale)
             Prepare(scale);
+        else
+        {
+            var view = FitHand();
+            if (view != window)
+                ProjectFrets(view);
+        }
         dc.PushClip(clip);
         dc.DrawDrawing(neck);
+        if (posts == null && window.Left == FirstFret - 1 && window.Right == LastFret)
+        {
+            posts = new DrawingGroup();
+            using (var g = posts.Open())
+                PaintPosts(g);
+            posts.Freeze();
+        }
+        if (posts != null)
+            dc.DrawDrawing(posts);
+        else
+            PaintPosts(dc);
+        dc.DrawDrawing(strings);
         if (header > 0)
             PaintPulse(dc);
         if (hover is Tone over && OnNeck(over))

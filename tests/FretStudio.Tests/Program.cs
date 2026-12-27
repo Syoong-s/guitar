@@ -123,6 +123,7 @@ static partial class Program
                     StrumPractice,
                     PreviewTiming,
                     FretCueTiming,
+                    FretMotionTiming,
                     BoardPreferences,
                     PauseReview,
                     TempoChanges,

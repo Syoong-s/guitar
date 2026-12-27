@@ -27,7 +27,11 @@ public readonly record struct LivePosition(
     int Matched,
     int Relocations,
     double SoundTime
-);
+)
+{
+    // Monotonic input clock, including intervals of silence.
+    public double AudioTime { get; init; }
+}
 
 /// <summary>A small beam of plausible score positions, updated at plucks.
 /// Each path keeps its own estimate of seconds per sixteenth. An isolated
@@ -187,7 +191,7 @@ public sealed partial class ScoreFollower
                 double elapsed = Math.Max(0, Math.Min(listener.Time, listener.LastSound + .16) - last - .08);
                 fraction = Math.Min(gap - Math.Min(.5, gap * .28), elapsed / period);
             }
-            return new(
+            return new LivePosition(
                 state,
                 current.Step,
                 current.Pass,
@@ -200,7 +204,10 @@ public sealed partial class ScoreFollower
                 matched,
                 relocations,
                 listener.LastSound
-            );
+            )
+            {
+                AudioTime = listener.Time,
+            };
         }
     }
 
