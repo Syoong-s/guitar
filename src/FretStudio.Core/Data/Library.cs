@@ -26,7 +26,9 @@ public static class Files
 
     public static Score ReadScore(string path)
     {
-        var s = Load<Score>(path);
+        // Per-note synthesis controls can exceed the general 12 MiB limit
+        // on long professional imports. Keep a separate ceiling for scores.
+        var s = Load<Score>(path, 48);
         s.Validate();
         return s;
     }
@@ -34,7 +36,13 @@ public static class Files
     public static void Save<T>(string file, T data) =>
         Write(file, s => JsonSerializer.Serialize(s, data, Json), true);
 
-    public static void Write(string file, Action<Stream> write, bool backup = false, bool overwrite = true)
+    public static void Write(
+        string file,
+        Action<Stream> write,
+        bool backup = false,
+        bool overwrite = true,
+        CancellationToken cancel = default
+    )
     {
         string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -44,6 +52,7 @@ public static class Files
                 write(stream);
                 stream.Flush(true);
             }
+            cancel.ThrowIfCancellationRequested();
             if (backup && File.Exists(file))
                 File.Replace(temp, file, file + ".bak", true);
             else
@@ -94,6 +103,7 @@ public sealed record Entry
     public int Bars { get; init; }
     public double Seconds { get; init; }
     public bool Starred { get; set; }
+    public bool PlayTogether { get; set; }
     public int ResumeBar { get; set; }
     public double Speed { get; set; } = 1;
     public DateTime LastOpen { get; set; }
@@ -112,6 +122,7 @@ public sealed record Entry
             Bars = s.Bars.Count,
             Seconds = s.Seconds,
             Starred = previous?.Starred ?? false,
+            PlayTogether = s.CompanionId != null && previous?.PlayTogether == true,
             ResumeBar = Math.Clamp(previous?.ResumeBar ?? 0, 0, s.Bars.Count - 1),
             Speed = previous?.Speed ?? 1,
             LastOpen = previous?.LastOpen ?? DateTime.MinValue,
@@ -350,6 +361,24 @@ public sealed class Library : IDisposable
         return song;
     }
 
+    // A partner can be edited, archived or unavailable without making
+    // the main score unplayable. Never follow an unreciprocated link.
+    internal Score? Partner(Score score)
+    {
+        if (score.CompanionId is not Guid id || id == score.Id || !Data.Items.Any(i => i.Id == id))
+            return null;
+        try
+        {
+            var other = Read(id);
+            return other.CompanionId == score.Id && score.SharesClock(other) ? other : null;
+        }
+        catch (Exception ex)
+            when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
     public Entry Store(Score score)
     {
         score.Validate();
@@ -384,6 +413,40 @@ public sealed class Library : IDisposable
             throw;
         }
         return item;
+    }
+
+    // Both entries are new imports. Publish the index once, after both
+    // scores have been validated and written without replacing any files.
+    internal void StorePair(Score lead, Score rhythm)
+    {
+        lead.Validate();
+        rhythm.Validate();
+        if (lead.Id == rhythm.Id || Data.Items.Any(e => e.Id == lead.Id || e.Id == rhythm.Id))
+            throw new InvalidDataException("声部编号重复，请重新导入。");
+        lead = lead with { CompanionId = rhythm.Id };
+        rhythm = rhythm with { CompanionId = lead.Id };
+        var items = new[] { Entry.From(lead), Entry.From(rhythm) };
+        foreach (var item in items)
+            item.PlayTogether = lead.SharesClock(rhythm);
+        List<string> written = [];
+        try
+        {
+            foreach (var score in new[] { lead, rhythm })
+            {
+                string path = ScoreFile(score.Id);
+                Files.Write(path, stream => JsonSerializer.Serialize(stream, score, Files.Json), overwrite: false);
+                written.Add(path);
+            }
+            Data.Items.InsertRange(0, items);
+            Flush();
+        }
+        catch
+        {
+            Data.Items.RemoveAll(e => e.Id == lead.Id || e.Id == rhythm.Id);
+            foreach (var path in written)
+                File.Delete(path);
+            throw;
+        }
     }
 
     public string Archive(Entry item)

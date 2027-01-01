@@ -7,6 +7,8 @@ namespace FretStudio.Rendering;
 /// Only a small, visible time window is drawn. No UI elements per note.</summary>
 internal sealed class FallingNotes : FrameworkElement
 {
+    PerformanceWindow? performed;
+    readonly PlayedFret[] positions = new PlayedFret[192];
     static readonly Pen BarLine = S.Stroke(Theme.Make("#537B879E"), 1.2),
         Beat = S.Stroke(Theme.Make("#2E8993AF"), 1),
         HitGlow = S.Stroke(Theme.Make("#16FFFAEE"), 6),
@@ -123,11 +125,13 @@ internal sealed class FallingNotes : FrameworkElement
         double preRoll,
         bool lefty,
         int range,
-        bool standalone
+        bool standalone,
+        PerformanceWindow? timing = null
     )
     {
+        bool changed = !ReferenceEquals(song, value) || timing != null && !ReferenceEquals(performed, timing);
         if (
-            ReferenceEquals(song, value)
+            !changed
             && ReferenceEquals(options, settings)
             && mirror == lefty
             && pass == barPass
@@ -137,12 +141,15 @@ internal sealed class FallingNotes : FrameworkElement
             && solo == standalone
         )
             return;
-        if (!ReferenceEquals(value, song) || mirror != lefty || preview != range)
+        if (changed || mirror != lefty || preview != range)
             background = null;
         // A song keeps one scale across bar boundaries so upcoming notes
         // never change speed unexpectedly when entering a sixteenth run.
-        if (!ReferenceEquals(value, song))
-            dense = value.Bars.Any(b => b.Hits.Exists(h => h.Length == 1));
+        if (changed)
+        {
+            performed = timing ?? PerformanceWindow.Create(value);
+            dense = performed != null || value.Bars.Any(b => b.Hits.Exists(h => h.Length == 1));
+        }
         solo = standalone;
         song = value;
         options = settings;
@@ -274,28 +281,40 @@ internal sealed class FallingNotes : FrameworkElement
         Line(dc, HitGlow, 0, strike, ActualWidth, strike);
         Line(dc, HitLine, 0, strike, ActualWidth, strike);
         Array.Fill(nearest, double.NegativeInfinity);
-        for (int i = n - 1; i >= 0; i--)
+        if (performed != null)
         {
-            var m = measures[i];
-            var list = song.Bars[m.Index].Hits;
-            for (int j = list.Count - 1; j >= 0; j--)
+            // Up to 25 steps plus six held tones. Draw later attacks
+            // first, so the same-string overlap rule remains unchanged.
+            int count = performed.Fill(positions, options, position, pass, lead, horizon + 1);
+            for (int i = count - 1; i >= 0; i--)
             {
-                var h = list[j];
-                double start = m.Start + h.Step,
-                    end = start + h.Length;
-                if (i == 0 && lead > 0)
-                {
-                    // A count-in may start midway through a measure.
-                    if (end <= lead)
-                        continue;
-                    start = Math.Max(start, lead);
-                }
-                if (end <= 0 || start > horizon + 1)
-                    continue;
-                foreach (var t in h.Notes)
-                    PaintNote(dc, t, m.Index, h, start, end);
+                ref readonly var note = ref positions[i];
+                PaintNote(dc, note.Tone, note.Bar, note.Step, note.Due, note.End);
             }
         }
+        else
+            for (int i = n - 1; i >= 0; i--)
+            {
+                var m = measures[i];
+                var list = song.Bars[m.Index].Hits;
+                for (int j = list.Count - 1; j >= 0; j--)
+                {
+                    var h = list[j];
+                    double start = m.Start + h.Step,
+                        end = start + h.Length;
+                    if (i == 0 && lead > 0)
+                    {
+                        // A count-in may start midway through a measure.
+                        if (end <= lead)
+                            continue;
+                        start = Math.Max(start, lead);
+                    }
+                    if (end <= 0 || start > horizon + 1)
+                        continue;
+                    foreach (var t in h.Notes)
+                        PaintNote(dc, t, m.Index, h.Step, start, end);
+                }
+            }
         dc.DrawRectangle(Fade, null, new Rect(0, 0, ActualWidth, Math.Min(26, ActualHeight * .11)));
         if (solo && n > 0 && ActualWidth >= 760 && ActualHeight >= 290)
             DrawChanges(dc);
@@ -372,7 +391,7 @@ internal sealed class FallingNotes : FrameworkElement
         }
     }
 
-    void PaintNote(DrawingContext dc, Tone tone, int bar, Hit hit, double start, double end)
+    void PaintNote(DrawingContext dc, Tone tone, int bar, int step, double start, double end)
     {
         int s = tone.String;
         bool live = start <= 0;
@@ -411,7 +430,7 @@ internal sealed class FallingNotes : FrameworkElement
         }
         var rect = new Rect(x - width * .5, y - height * .5, width, height);
         if (pickCount < picks.Length)
-            picks[pickCount++] = (rect, bar, hit.Step);
+            picks[pickCount++] = (rect, bar, step);
         double round = height * .38;
         dc.DrawRoundedRectangle(HeadShade, null, new Rect(rect.Left, rect.Top + 2, width, height), round, round);
         dc.DrawRoundedRectangle(S.Color[s], live ? S.Outlines[0] : null, rect, round, round);

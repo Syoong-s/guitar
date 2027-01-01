@@ -64,10 +64,12 @@ internal static class MusicXml
         )
             return null;
         var labels = new Dictionary<string, string>();
+        var sounds = new Dictionary<string, GuitarSound>();
         var parts = new List<Part>();
         var part = new Part();
         string artist = "";
         int tempo = 0;
+        Dictionary<int, double> tempos = [];
         bool explicitTab = false;
         while (xml.Read())
         {
@@ -77,7 +79,11 @@ internal static class MusicXml
             var key = xml.GetAttribute("id") ?? "";
             if (xml is { Depth: 1, LocalName: "part" })
             {
-                part = new Part { Label = labels.GetValueOrDefault(key, $"声部 {parts.Count + 1}") };
+                part = new Part
+                {
+                    Label = labels.GetValueOrDefault(key, $"声部 {parts.Count + 1}"),
+                    Sound = sounds.GetValueOrDefault(key),
+                };
                 parts.Add(part);
                 if (parts.Count > 48)
                     throw new InvalidDataException("声部过多，请单独导出吉他声部。");
@@ -102,11 +108,16 @@ internal static class MusicXml
                     break;
                 case "score-part":
                     labels[key] = ScoreFiles.Trim(item.Element("part-name")?.Value, 60);
+                    sounds[key] = Value(item.Descendants("midi-program").FirstOrDefault()) switch
+                    {
+                        25 => GuitarSound.Nylon,
+                        30 or 31 => GuitarSound.Overdrive,
+                        _ => GuitarSound.Clean,
+                    };
                     break;
                 case "measure":
                     if (
-                        tempo == 0
-                        && double.TryParse(
+                        double.TryParse(
                             (string?)
                                 item.Descendants("sound")
                                     .FirstOrDefault(s => s.Attribute("tempo") != null)
@@ -114,10 +125,13 @@ internal static class MusicXml
                             NumberStyles.Float,
                             CultureInfo.InvariantCulture,
                             out double bpm
-                        )
-                        && double.IsFinite(bpm)
+                        ) && double.IsFinite(bpm)
                     )
-                        tempo = (int)Math.Clamp(Math.Round(bpm), 30, 260);
+                    {
+                        tempos.TryAdd(part.Bars, bpm);
+                        if (tempo == 0)
+                            tempo = (int)Math.Clamp(Math.Round(bpm), 30, 260);
+                    }
                     if (!part.Measure(item))
                         return null;
                     explicitTab |= part.HasTab;
@@ -133,6 +147,7 @@ internal static class MusicXml
             if (notes.Count == 0)
                 continue;
             var bars = Fingering.Arrange(notes, p.Size, p.Capo, minimumBars: p.Bars, cancel: cancel);
+            RestoreTies(notes, bars, p.Size, p.Capo, p.Bends, staff);
             foreach (var (index, chord) in p.Chords)
                 bars[index].Chord = chord;
             var song = new Score
@@ -141,12 +156,14 @@ internal static class MusicXml
                 Artist = artist,
                 Bpm = tempo == 0 ? 120 : tempo,
                 Capo = p.Capo,
+                Sound = p.Sound,
                 Artwork = 6,
                 Category = "导入曲谱",
                 Numerator = p.Beats,
                 Denominator = p.Unit,
                 Bars = bars,
             };
+            ScoreFiles.ApplyTempo(song, tempos.ToDictionary(p => p.Key * song.BarSize, p => p.Value));
             song.Validate();
             int omitted = notes.Count - song.Count;
             string label = p.Notes.Count > 1 ? $"{p.Label} · 谱表 {staff}" : p.Label;
@@ -160,6 +177,54 @@ internal static class MusicXml
         return tracks.Count > 0 ? tracks : null;
     }
 
+    // Arrange clips a written hit at the next attack or bar boundary.
+    // Restore sounding lengths from the merged, string-specific ties.
+    static void RestoreTies(
+        List<Attack> attacks,
+        List<Bar> bars,
+        int size,
+        int capo,
+        ImportedBends bends,
+        int staff
+    )
+    {
+        var durations = new Dictionary<(int Step, int String, int Pitch), (int Length, short[]? Curve)>();
+        foreach (var a in attacks)
+            if (a.Preferred is { } t)
+            {
+                int length = Math.Min(128, a.Length);
+                durations[(a.Step, t.String, a.Pitch)] = (length, bends.Curve(staff, a.Step, t.String, length));
+            }
+        if (durations.Count == 0)
+            return;
+        for (int i = 0; i < bars.Count; i++)
+        {
+            var hits = bars[i].Hits;
+            for (int j = 0; j < hits.Count; j++)
+            {
+                var h = hits[j];
+                (int Length, short[]? Curve) Detail(Tone t) =>
+                    durations.TryGetValue((i * size + h.Step, t.String, t.Pitch(capo)), out var info)
+                        ? info
+                        : (h.Length, null);
+                if (h.Notes.Any(t => Detail(t).Length != h.Length || Detail(t).Curve != null))
+                    hits[j] = h with
+                    {
+                        Performance = h
+                            .Notes.Select(t =>
+                            {
+                                var (duration, curve) = Detail(t);
+                                return new PlayedTone(t.String, 0, duration, h.Velocity).WithCurve(
+                                    curve,
+                                    bends.IsSlide(staff, i * size + h.Step, t.String)
+                                );
+                            })
+                            .ToArray(),
+                    };
+            }
+        }
+    }
+
     static int Value(XElement? element, int fallback = 0) =>
         int.TryParse(element?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : fallback;
 
@@ -168,6 +233,9 @@ internal static class MusicXml
         public readonly Dictionary<int, List<Attack>> Notes = [];
         public readonly Dictionary<int, string> Chords = [];
         public string Label = "";
+        public GuitarSound Sound;
+        public readonly ImportedBends Bends = new();
+        readonly Dictionary<(int Staff, string Voice, int Midi, int String), int> ties = [];
         public bool HasTab;
         public int Capo,
             Beats = 4,
@@ -184,7 +252,6 @@ internal static class MusicXml
                 throw new InvalidDataException("曲谱超过 2048 小节，请分段导入。");
             double cursor = 0,
                 previous = 0;
-            var ties = new Dictionary<(int Staff, string Voice, int Midi, int String), int>();
             foreach (var item in measure.Elements())
             {
                 if (item.Name.LocalName == "attributes")
@@ -293,7 +360,8 @@ internal static class MusicXml
                 int length = Math.Clamp((int)Math.Round(previous + duration) - start, 1, Size - start);
                 int midi = Midi(pitch, "") + transpose;
                 Tone? preferred = null;
-                if (item.Descendants("technical").FirstOrDefault() is XElement tech)
+                var tech = item.Descendants("technical").FirstOrDefault();
+                if (tech != null)
                 {
                     int str = Value(tech.Element("string")),
                         fret = Value(tech.Element("fret"), -1);
@@ -330,6 +398,19 @@ internal static class MusicXml
                 }
                 if (Tie("start"))
                     ties[key] = index;
+                if (preferred is { } finger && tech != null)
+                {
+                    if (absolute == attacks[index].Step)
+                        Bends.ReadSlide(item, staff, absolute, finger.String);
+                    Bends.Include(
+                        tech,
+                        staff,
+                        attacks[index].Step,
+                        finger.String,
+                        absolute - attacks[index].Step,
+                        length
+                    );
+                }
             }
             Bars++;
             return true;

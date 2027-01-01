@@ -79,7 +79,8 @@ internal sealed partial class MainWindow
             types.Enable(i, lengths[i] <= size);
         var count = Txt("", 13, "Body", true);
         var fretButtons = new UniformGrid { Columns = 13, Rows = 2 };
-        var sample = new Player(s.Draft) { Volume = Prefs.Volume };
+        Score? auditioned = null;
+        Player? sample = null;
         bool refreshing = false;
         bool chordGroup = false;
         int typed = -1;
@@ -87,20 +88,28 @@ internal sealed partial class MainWindow
         void Stop()
         {
             player.Stop();
-            sample.Pause();
+            sample?.Pause();
         }
-        void Audition(Tone[] tones)
+        void Audition(Tone? single = null)
         {
             Stop();
-            if (tones.Length == 0 || Testing)
+            if (Testing || s.Hit is not { } hit)
                 return;
             try
             {
-                sample.Audition(tones);
-                sound.Start(sample);
+                // A changed or undone draft can have a new fret, a new
+                // envelope or a different string stealing this sustain.
+                if (sample == null || !ReferenceEquals(auditioned, s.Draft))
+                {
+                    sample = new Player(s.Draft) { Volume = Prefs.Volume };
+                    auditioned = s.Draft;
+                }
+                var playing = sample;
+                playing.AuditionHit(s.Index, hit, single);
+                sound.Start(playing);
                 auxTick = () =>
                 {
-                    if (!sample.State.Audible)
+                    if (!playing.State.Audible)
                         Stop();
                 };
                 clock.Start();
@@ -127,11 +136,26 @@ internal sealed partial class MainWindow
                 positions.OrderByDescending(n => n.String).ToArray(),
                 existing?.Velocity ?? 88
             );
+            if (existing?.Performance is { } performed)
+                hit = hit with
+                {
+                    Performance = hit
+                        .Notes.Select(n =>
+                            existing.Notes.Contains(n) ? performed.First(p => p.String == n.String)
+                            : performed.FirstOrDefault(p => p.String == s.Line) is { } original
+                                ? original with
+                                {
+                                    String = n.String,
+                                }
+                            : new PlayedTone(n.String, 0, hit.Length, hit.Velocity)
+                        )
+                        .ToArray(),
+                };
             s.Bar.Set(hit, size);
             s.Line = t.String;
             Refresh();
             if (!clear)
-                Audition([t]);
+                Audition(t);
         }
         void Erase()
         {
@@ -145,7 +169,7 @@ internal sealed partial class MainWindow
             Refresh();
             grid.Focus();
             if (hear && s.Tone.String > 0)
-                Audition([s.Tone]);
+                Audition(s.Tone);
         }
         var back = IBtn("chevron-left", "上一小节", null);
         var next = IBtn("chevron-right", "下一小节", null);
@@ -155,6 +179,21 @@ internal sealed partial class MainWindow
         var duplicate = IBtn("copy", "复制本小节到下一节", null, 17);
         var add = IBtn("plus", "在后面插入空白小节", null, 18);
         var delete = Btn("清除音符", "x", null, "soft", 12);
+        var join = Btn("合并同音", null, null, "tint", 12);
+        SustainEdit? merge = null;
+        join.Click += (_, _) =>
+        {
+            if (merge is not { } edit)
+                return;
+            Stop();
+            s.Change();
+            if (edit.OtherBar != s.Index)
+                s.Draft.Bars[edit.OtherBar] = s.Draft.Bars[edit.OtherBar].Copy();
+            s.Draft.Bars[edit.OtherBar].Set(edit.Second, size);
+            s.Bar.Set(edit.First, size);
+            Refresh();
+            grid.Focus();
+        };
         grid.Select += (x, y) => Choose(x, y, true);
         grid.Erase += (x, y) =>
         {
@@ -186,12 +225,20 @@ internal sealed partial class MainWindow
             duplicate.IsEnabled = add.IsEnabled = s.Draft.Bars.Count < Score.MaxBars;
             undo.IsEnabled = s.Undo.Count > 0;
             redo.IsEnabled = s.Redo.Count > 0;
-            if (s.Hit != null)
-                s.Duration = s.Hit.Length;
+            var performed = s.Hit?.Performance?.FirstOrDefault(p => p.String == s.Line);
+            double actual = s.Hit?.Length ?? s.Duration;
+            if (performed != null)
+                actual = Math.Min(performed.Length, SustainEdit.Limit(s.Draft, s.Index, s.Hit!, s.Line));
+            s.Duration = Math.Clamp((int)Math.Round(actual), 1, performed != null ? 128 : size);
             int index = Array.IndexOf(lengths, s.Duration);
-            types.Select(index);
-            count.Text = s.Duration + " 格";
+            types.Select(Math.Abs(s.Duration - actual) < .05 ? index : -1);
+            count.Text = $"{actual:0.#} 格";
             var selected = s.Tone;
+            merge = performed != null ? SustainEdit.Plan(s.Draft, s.Index, s.Hit!, selected) : null;
+            join.VisibleIf(merge != null);
+            if (merge != null)
+                join.ToolTip =
+                    $"延长至第 {merge.OtherBar + 1} 小节第 {merge.Second.Step + 1} 格的同音结束，去掉第二次拨弦。可撤销。";
             delete.IsEnabled = selected.String > 0;
             for (int i = 0; i < fretButtons.Children.Count; i++)
             {
@@ -262,11 +309,34 @@ internal sealed partial class MainWindow
         }
         void Duration(int length)
         {
+            if (s.Hit?.Performance?.Any(p => p.String == s.Line) == true)
+            {
+                Stop();
+                double hold = Math.Min(
+                    Math.Clamp(length, 1, 128),
+                    SustainEdit.Limit(s.Draft, s.Index, s.Hit, s.Line)
+                );
+                s.Change();
+                var picked = s.Hit!;
+                s.Bar.Set(
+                    picked with
+                    {
+                        Performance = picked
+                            .Performance!.Select(p => p.String == s.Line ? p with { Length = hold } : p)
+                            .ToArray(),
+                    },
+                    size
+                );
+                Refresh();
+                return;
+            }
             s.Duration = Math.Clamp(length, 1, size);
             if (s.Hit is Hit hit)
             {
                 s.Change();
-                s.Bar.Set(hit with { Length = s.Duration }, size);
+                int end = s.Bar.Hits.FirstOrDefault(h => h.Step > s.Col)?.Step ?? size;
+                int span = Math.Min(end - s.Col, s.Duration);
+                s.Bar.Set(hit with { Length = span }, size);
             }
             Refresh();
         }
@@ -339,12 +409,12 @@ internal sealed partial class MainWindow
         var body = V(
             controls,
             Box(grid, "Input", 10, 2, "Line").Space(t: 11, b: 9),
-            Between(time, delete),
+            Between(time, H(join.Space(r: 8), delete)),
             Line().Space(t: 11, b: 12),
             Between(details, swaps),
             fretButtons.Space(t: 9),
             Para(
-                    "每格为十六分音符，点击格子再选品位。同一列可叠加和弦，时值会在下一个起音前截断。方向键移格，数字键填品，Delete 清除。",
+                    "每格为十六分音符。识谱长音可逐弦调节，遇到同弦下一音时止音。选中误拨前的音可合并相邻同音。Ctrl+Z 撤销。",
                     12
                 )
                 .Space(t: 9)
@@ -415,7 +485,7 @@ internal sealed partial class MainWindow
                         break;
                     case Key.Space:
                         if (s.Hit != null)
-                            Audition(s.Hit.Notes);
+                            Audition();
                         break;
                     default:
                         return false;

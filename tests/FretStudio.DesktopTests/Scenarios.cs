@@ -188,9 +188,66 @@ internal static partial class Program
         WaitUntil(() => w.ModalTitle == "操作未完成", "import error");
         Click("知道了");
         Check(w.Song!.Id == original.Id, "invalid file changed selection");
+        EditHeldNote();
+        w.OpenSong(original.Id);
         Console.WriteLine(
             "PASS editor · playback · filters · loop · notes · cancel · switch · MIDI/XML/native imports"
         );
+    }
+
+    static void EditHeldNote()
+    {
+        var held = new Score
+        {
+            Title = "跨小节延音练习",
+            Bars =
+            [
+                new()
+                {
+                    Hits =
+                    [
+                        new(10, 4, [new(5, 0), new(2, 3)])
+                        {
+                            Performance = [new(5, .1, 5.5, 87, [0, 22, -15, 0], [127, 100, 78]), new(2, 0, 7, 78)],
+                        },
+                    ],
+                },
+                new()
+                {
+                    Hits =
+                    [
+                        new(0, 4, [new(5, 0), new(1, 4)]) { Performance = [new(5, -.1, 4, 80), new(1, .1, 3, 92)] },
+                    ],
+                },
+            ],
+        };
+        w.Store!.Store(held);
+        w.OpenSong(held.Id);
+        w.EditBar(0, 10);
+        Capture("correct-hold", 1240, 840, true);
+        Score Draft() => Tree(Sheet()).OfType<TabGrid>().Single().Score;
+        Click("合并同音");
+        Check(
+            Draft().Count == 3 && Draft().Bars[1].Hits.Single().Notes.Single().String == 1,
+            "remove a single repeated voice"
+        );
+        Click("撤销  Ctrl+Z");
+        Check(Draft().Count == 4, "undo restores both sides of the bar line");
+        Click("重做  Ctrl+Y");
+        Check(Draft().Count == 3, "redo joined sustain");
+        Click("6 弦 5 品");
+        Click("四分");
+        Click("保存曲谱");
+        var copy = w.Store.Read(held.Id);
+        var details = copy.Bars[0].Hits[0].Performance!;
+        var bass = details.Single(n => n.String == 6);
+        Check(
+            bass.Length == 4 && bass.Cents != null && bass.Expression != null && bass.Offset == .1,
+            "retain technique on same-pitch change"
+        );
+        Check(details.Single(n => n.String == 2).Length == 7, "duration change only affects selected line");
+        Check(copy.Bars[1].Hits.Single().Notes.Single().String == 1, "persist corrected next bar");
+        Console.WriteLine("PASS merge two attacks, undo across bar, move pitch and edit per-string duration");
     }
 
     sealed class StereoSample : NAudio.Wave.ISampleProvider
@@ -205,8 +262,80 @@ internal static partial class Program
         }
     }
 
+    static void CheckComparison()
+    {
+        const int rate = Transcriber.SampleRate;
+        int shift = 4962,
+            attack = shift + 765;
+        var pcm = new short[rate];
+        pcm[attack] = 12000;
+        var g = new GuitarPreview();
+        g.Append(pcm, pcm);
+        var song = new Score
+        {
+            Bpm = 120,
+            Bars = [new() { Hits = [new(0, 4, [new(1, 5)]) { Performance = [new PlayedTone(1, .12, 4, 91)] }] }],
+        };
+        var left = new List<float>();
+        var right = new List<float>();
+        var track = new ComparisonSource(song, 0, g, shift / (double)rate);
+        Check(
+            track.WaveFormat.Channels == 2 && track.WaveFormat.SampleRate == Player.Rate,
+            "comparison stereo rate"
+        );
+        float[] packet = new float[4681];
+        while (true)
+        {
+            int n = track.Read(packet, 6, 4662);
+            if (n == 0)
+                break;
+            for (int i = 6; i < n + 6; i += 2)
+            {
+                left.Add(packet[i]);
+                right.Add(packet[i + 1]);
+            }
+        }
+        Check(left.Count == 2 * (rate - shift) && right.Count == left.Count, "comparison stops at shorter source");
+        Check(left.IndexOf(left.Max()) == 2 * (attack - shift), "stem seek and phase including odd frame blocks");
+        Check(left.Count(v => v != 0) == 3, "stem interpolation");
+        var player = new Player(song) { Volume = .86 };
+        player.Play();
+        float[] expected = new float[right.Count];
+        player.Render(expected);
+        Check(
+            expected.SequenceEqual(right) && expected.Any(v => v != 0),
+            "right ear equals the score at the same time"
+        );
+    }
+
+    static void TaggedAudio()
+    {
+        // Mono MPEG-1, frame count followed by the LAME extension.
+        var header = new byte[57];
+        header[0] = 0xff;
+        header[1] = 0xfb;
+        header[3] = 0xc0;
+        "Info"u8.CopyTo(header.AsSpan(21));
+        header[28] = 1;
+        "Lavc"u8.CopyTo(header.AsSpan(33));
+        header[54] = 0x24;
+        header[55] = 0x03;
+        header[56] = 0x60;
+        Check(TaggedMp3.Trim(header) == (576, 864), "CBR encoder delay and padding");
+        "Xing"u8.CopyTo(header.AsSpan(21));
+        Check(TaggedMp3.Trim(header) == (576, 864), "VBR header");
+        for (int n = 0; n < header.Length; n++)
+            Check(TaggedMp3.Trim(header.AsSpan(0, n)) == null, "truncated mp3 tag");
+        header[55] = 0;
+        Check(TaggedMp3.Trim(header) == null, "short gapless tail");
+        header[28] = 15;
+        Check(TaggedMp3.Trim(header) == null, "truncated TOC");
+    }
+
     static void AudioFixtures(string sandbox)
     {
+        CheckComparison();
+        TaggedAudio();
         foreach (
             var (mode, expected) in new[]
             {
@@ -237,6 +366,25 @@ internal static partial class Program
             var timer = Stopwatch.StartNew();
             try
             {
+                if (Path.GetExtension(file).Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var input = AudioFiles.Open(file);
+                    if (input is TaggedMp3 && input.Length > 256 * 1024)
+                    {
+                        byte[] expected = new byte[256 * 1024],
+                            actual = new byte[8192];
+                        input.ReadExactly(expected);
+                        foreach (int offset in new[] { 164224, 0, 8692, 201252 })
+                        {
+                            input.Position = offset;
+                            input.ReadExactly(actual);
+                            Check(
+                                actual.AsSpan().SequenceEqual(expected.AsSpan(offset, actual.Length)),
+                                "MP3 cue position"
+                            );
+                        }
+                    }
+                }
                 var analysis = Task.Run(() => AudioFiles.Listen(file, null, default)).GetAwaiter().GetResult();
                 var versions = analysis.Arrange("test", analysis.Tempo, 4, 4);
                 Check(versions.Length >= 2 && versions[0].Score.Count > 0, "audio candidates");
@@ -257,6 +405,19 @@ internal static partial class Program
         w.ImportFile(mp3);
         WaitUntil(() => w.ModalTitle == "选择识谱结果", "transcription UI", 40);
         Capture("transcribed", 1260, 845, true);
+        var summary = new Score { Bars = [new()] };
+        Check(MainWindow.CandidateSummary(summary) == (0, "暂无音符"), "empty candidate summary");
+        summary.Bars[0].Hits.Add(new(0, 1, [new(6, 0)]));
+        Check(MainWindow.CandidateSummary(summary) == (1, "1 音 · 空弦"), "open string summary");
+        summary.Bars[0].Hits.Add(new(1, 1, [new(1, 17), new(2, 17)]));
+        Check(MainWindow.CandidateSummary(summary) == (3, "3 音 · 17 品"), "two strings, same fret");
+        summary.Bars[0].Hits.Add(new(2, 1, [new(4, 4)]));
+        Check(MainWindow.CandidateSummary(summary) == (4, "4 音 · 4–17 品"), "range omits open strings");
+        var labels = Tree(Sheet()).OfType<TextBlock>().Select(t => t.Text).ToList();
+        Check(
+            labels.Any(t => t.Contains(" 音 · ")) && !labels.Any(t => t.StartsWith("匹配分")),
+            "candidate cards show playable information"
+        );
         if (Tree(Sheet()).OfType<TextBlock>().Any(b => b.Text == "左右混合"))
         {
             Click("左右混合");
@@ -273,7 +434,8 @@ internal static partial class Program
         Click("预览下一页");
         int anchor = preview.Active;
         Check(anchor > 0 && preview.Page == 1, "preview next page");
-        Click("主旋律");
+        string lead = Tree(Sheet()).OfType<TextBlock>().Any(t => t.Text == "主音吉他") ? "主音吉他" : "主旋律";
+        Click(lead);
         Check(anchor == preview.Active, "aligned alternatives");
         Click("试听曲谱");
         Click("停止试听");
@@ -284,12 +446,12 @@ internal static partial class Program
         Click("3/4");
         Click("重新排谱");
         WaitUntil(() => w.ModalTitle == "选择识谱结果", "requantization");
-        Click("主旋律");
+        Click(lead);
         Click("保存所选曲谱");
         Check(w.Store.Data.Items.Count == items + 1, "cancelled job leaked");
         var imported = w.Song!;
         Check(
-            imported.Meter == "3/4" && imported.Category == "主旋律" && imported.Title == "识谱保存 · 练习",
+            imported.Meter == "3/4" && imported.Category == lead && imported.Title == "识谱保存 · 练习",
             "save chosen alternative"
         );
         w.OpenSong(imported.Id);
@@ -305,6 +467,7 @@ internal static partial class Program
     // output, never change the device's volume or request microphone access.
     static void OutputDevice(string sandbox)
     {
+        CheckPlaybackClock();
         var song = Studies.Create()[0];
         var bufferPlayer = new Player(song) { Volume = 0 };
         bufferPlayer.Play();

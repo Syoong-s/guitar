@@ -292,16 +292,16 @@ internal sealed partial class MainWindow
 
     void RenderMotion(object? sender, EventArgs arg)
     {
-        if (Engine == null || !Engine.State.Running)
-        {
-            StopRendering();
-            return;
-        }
         var when = ((RenderingEventArgs)arg).RenderingTime;
         if ((when - lastFrame).TotalMilliseconds < 14)
             return;
         lastFrame = when;
-        var presented = sound.Presented(Engine.State);
+        var presented = Engine == null ? default : sound.Presented(Engine.State);
+        if (!presented.Running)
+        {
+            StopRendering();
+            return;
+        }
         UpdateMotion(presented, presented.BarPass);
     }
 
@@ -325,7 +325,8 @@ internal sealed partial class MainWindow
                 previewTone,
                 Prefs.SmartFretboard,
                 liveSession == null ? null : liveTime,
-                state.Running
+                state.Running,
+                scoreView?.Performance
             );
         if (waterfall?.Visibility != Visibility.Visible)
             return;
@@ -337,7 +338,8 @@ internal sealed partial class MainWindow
             lead,
             Prefs.LeftHanded,
             Prefs.LookAhead,
-            stageExpanded && Prefs.BoardView == 1
+            stageExpanded && Prefs.BoardView == 1,
+            scoreView?.Performance
         );
     }
 

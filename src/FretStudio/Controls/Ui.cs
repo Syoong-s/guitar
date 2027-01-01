@@ -383,16 +383,21 @@ internal static class Ui
     {
         var field = new TextBox { Text = value, MaxLength = length };
         var menu = new ContextMenu();
-        void Command(string label, string gesture, RoutedUICommand command) =>
-            menu.Items.Add(
-                new MenuItem
-                {
-                    Header = label,
-                    InputGestureText = gesture,
-                    Command = command,
-                    CommandTarget = field,
-                }
-            );
+        // A bound Paste command asks OLE about the clipboard on every WPF
+        // command requery, even while the menu is closed. A busy clipboard
+        // would then block the UI thread during playback and score changes.
+        void Command(string label, string gesture, RoutedUICommand command)
+        {
+            var item = new MenuItem { Header = label, InputGestureText = gesture };
+            menu.Opened += (_, _) => item.IsEnabled = command.CanExecute(null, field);
+            item.Click += (_, _) =>
+            {
+                if (command.CanExecute(null, field))
+                    command.Execute(null, field);
+            };
+            menu.Items.Add(item);
+        }
+
         Command("剪切", "Ctrl+X", ApplicationCommands.Cut);
         Command("复制", "Ctrl+C", ApplicationCommands.Copy);
         Command("粘贴", "Ctrl+V", ApplicationCommands.Paste);
@@ -434,7 +439,7 @@ internal sealed class Segments : Border
     public int Index { get; private set; }
     public event Action<int>? Changed;
 
-    public Segments(string[] options, int selected = 0, double size = 13, bool stretch = false)
+    public Segments(string[] options, int selected = 0, double size = 13, bool stretch = false, double padding = 10)
     {
         CornerRadius = new CornerRadius(9);
         Padding = new Thickness(3);
@@ -446,7 +451,7 @@ internal sealed class Segments : Border
             int idx = i;
             var b = Ui.Btn(options[i], null, () => Select(idx, true), size: size);
             b.Height = 29;
-            b.Padding = new Thickness(10, 0, 10, 0);
+            b.Padding = new Thickness(padding, 0, padding, 0);
             buttons[i] = b;
             row.Children.Add(b);
         }

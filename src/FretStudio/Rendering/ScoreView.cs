@@ -5,6 +5,7 @@ namespace FretStudio.Rendering;
 internal sealed partial class ScoreView : FrameworkElement
 {
     public Score? Song { get; private set; }
+    internal PerformanceWindow? Performance { get; private set; }
     public int Page { get; private set; }
     public int Columns { get; private set; } = 4;
     public int Systems { get; private set; } = 1;
@@ -43,10 +44,25 @@ internal sealed partial class ScoreView : FrameworkElement
     int? dragFrom;
     int hover = -1;
     readonly List<Cell> cells = [];
+    List<Sustain>[]? sustains;
 
-    readonly record struct Cell(int Index, Rect Bounds, double Left, double Right, Spacing Layout)
+    readonly record struct Cell(
+        int Index,
+        Rect Bounds,
+        double Left,
+        double Right,
+        Spacing Layout,
+        double TabTop,
+        double Gap
+    )
     {
         public double X(int step) => Left + (Right - Left) * Layout.Fraction[step];
+
+        public double X(double step)
+        {
+            int i = Math.Min(Layout.Fraction.Length - 2, (int)step);
+            return X(i) + (X(i + 1) - X(i)) * (step - i);
+        }
     }
 
     // A proportional time grid can put two adjacent sixteenths on top of
@@ -61,9 +77,8 @@ internal sealed partial class ScoreView : FrameworkElement
         double Below
     )
     {
-        public static Spacing Measure(Bar bar, int size, int capo)
+        public static Spacing Measure(GlyphEvent[] glyphs, int size, int capo)
         {
-            var glyphs = GlyphEvent.Build(bar, size).ToArray();
             var fraction = new double[size + 1];
             double total = 0,
                 width = 0;
@@ -75,7 +90,7 @@ internal sealed partial class ScoreView : FrameworkElement
                     accidental = false;
                 foreach (var note in item.Notes ?? [])
                 {
-                    int pitch = note.Pitch(capo);
+                    int pitch = item.Bends.Pitch(note, capo);
                     high = Math.Max(high, pitch);
                     low = Math.Min(low, pitch);
                     wide |= note.Fret >= 10;
@@ -86,8 +101,15 @@ internal sealed partial class ScoreView : FrameworkElement
                 total += .62 * reserve + 8 * Math.Sqrt(item.Length);
                 width += reserve;
             }
+            fraction[size] = total;
             foreach (var item in glyphs)
-                fraction[item.Step] /= total;
+            {
+                double point = fraction[item.Step],
+                    distance = fraction[item.Step + item.Length] - point;
+                for (int i = 0; i < item.Length; i++)
+                    fraction[item.Step + i] = (point + distance * i / item.Length) / total;
+            }
+            fraction[size] = 1;
             int shift = high >= 76 ? 7 : 0;
             double above = Math.Max(0, (Position(high) - shift - 11) * .5);
             double below = Math.Max(0, (shift - Position(low) - 7) * .5);
@@ -108,12 +130,16 @@ internal sealed partial class ScoreView : FrameworkElement
         SizeChanged += (_, _) => Reflow();
         MouseLeave += (_, _) =>
         {
+            ShowBend(null, default);
             hover = -1;
             InvalidateVisual();
         };
         MouseMove += (_, e) =>
         {
-            int target = PointCell(e.GetPosition(this))?.Index ?? -1;
+            var point = e.GetPosition(this);
+            var cell = PointCell(point);
+            ShowBend(dragFrom == null ? cell : null, point);
+            int target = cell?.Index ?? -1;
             if (hover != target)
             {
                 hover = target;
@@ -122,6 +148,7 @@ internal sealed partial class ScoreView : FrameworkElement
         };
         MouseLeftButtonDown += (_, e) =>
         {
+            ShowBend(null, default);
             var pt = e.GetPosition(this);
             if (PointCell(pt) is not Cell cell)
                 return;
@@ -186,6 +213,7 @@ internal sealed partial class ScoreView : FrameworkElement
 
     public void Load(Score song, int mode, int percent, int bar = 0)
     {
+        ShowBend(null, default);
         Song = song;
         Page = 0;
         Active = Math.Clamp(bar, 0, song.Bars.Count - 1);
@@ -193,7 +221,13 @@ internal sealed partial class ScoreView : FrameworkElement
         notation = mode;
         zoom = percent;
         LoopStart = LoopEnd = -1;
-        spacing = song.Bars.Select(b => Spacing.Measure(b, song.BarSize, song.Capo)).ToArray();
+        Performance = PerformanceWindow.Create(song);
+        var timeline = Performance?.Timeline;
+        spacing = WrittenPart
+            .Engrave(song, timeline)
+            .Select(b => Spacing.Measure(b, song.BarSize, song.Capo))
+            .ToArray();
+        sustains = Sustain.Group(song, timeline);
         preferredWidth = Math.Max(193, spacing.Max(s => s.Width) + 26);
         Reflow(true);
     }
@@ -237,6 +271,7 @@ internal sealed partial class ScoreView : FrameworkElement
 
     public void Go(int page)
     {
+        ShowBend(null, default);
         plainBars.Clear();
         Page = Math.Clamp(page, 0, Pages - 1);
         LayoutUpdatedForPage?.Invoke();
@@ -245,6 +280,7 @@ internal sealed partial class ScoreView : FrameworkElement
 
     void Reflow(bool force = false)
     {
+        ShowBend(null, default);
         if (Song == null)
             return;
         double factor = zoom / 100.0;
@@ -339,7 +375,9 @@ internal sealed partial class ScoreView : FrameworkElement
                     bounds,
                     left + Math.Min(width * .17, 2.15 * g),
                     left + width - 5,
-                    spacing[index]
+                    spacing[index],
+                    tt,
+                    tab ? g : 0
                 );
                 cells.Add(area);
                 bool loop = LoopStart >= 0 && index >= LoopStart && index <= LoopEnd;

@@ -1,0 +1,186 @@
+using System.Globalization;
+using System.Xml.Linq;
+using FretStudio.Audio;
+using FretStudio.Music;
+
+namespace FretStudio.Formats;
+
+// MusicXML 4.0 represents each leg by a relative interval in semitones.
+// The release following a two-semitone bend therefore has alter -2.
+internal sealed class WrittenBends
+{
+    readonly record struct Gesture(int Start, int Length, BendMotion[] Moves);
+
+    readonly Dictionary<(int Step, int String), Gesture> notes = [];
+    readonly Dictionary<(int Step, int String), short[]> slides = [];
+    internal const string SlideType = "FretStudio.SlideCents";
+    readonly Gesture[] current = new Gesture[7];
+
+    internal WrittenBends(PerformanceMap? performance)
+    {
+        if (performance == null)
+            return;
+        foreach (var n in performance.Notes)
+            if (n.Slide)
+                slides[(n.Written, n.String)] = n.Cents!;
+            else if (n.Cents != null && BendMotion.Describe(n.Cents) is { Length: > 0 } moves)
+                notes[(n.Written, n.String)] = new(
+                    n.Written,
+                    Math.Max(1, (int)Math.Round(n.End) - n.Written),
+                    moves
+                );
+    }
+
+    // A slide is a single sounding string. A second written attack or
+    // a nine-semitone bend would give the player the wrong instruction.
+    internal XElement? Play(int step, int line) =>
+        slides.TryGetValue((step, line), out var slide)
+            ? new XElement(
+                "play",
+                new XElement(
+                    "other-play",
+                    new XAttribute("type", SlideType),
+                    string.Join(" ", slide.Select(x => x.ToString(CultureInfo.InvariantCulture)))
+                )
+            )
+            : null;
+
+    internal IEnumerable<XElement> At(int step, int length, int line, bool tied, int fret = 0)
+    {
+        if (!tied)
+            current[line] = notes.GetValueOrDefault((step, line));
+        if (!tied && slides.TryGetValue((step, line), out var slide))
+        {
+            int target = PlayedTone.Destination(slide, fret);
+            yield return new XElement("other-technical", $"slide {fret} → {target}");
+            yield break;
+        }
+        var note = current[line];
+        if (note.Length == 0)
+            yield break;
+        foreach (var move in note.Moves)
+        {
+            if (move.To == 0)
+            {
+                if (!tied)
+                    yield return new XElement(
+                        "bend",
+                        new XElement("bend-alter", move.End / 100d),
+                        new XElement("pre-bend")
+                    );
+                continue;
+            }
+            // Split the excursion across tied glyphs. Their intervals sum
+            // to the intended bend, even when another string is re-picked.
+            double first = note.Start + note.Length * move.From,
+                last = note.Start + note.Length * move.To;
+            double a = Math.Max(first, step),
+                b = Math.Min(last, step + length);
+            if (b <= a)
+                continue;
+            int Amount(double x) => (int)Math.Round((x - first) / (last - first) * (move.End - move.Start));
+            int delta = Amount(b) - Amount(a);
+            if (delta == 0)
+                continue;
+            yield return new XElement(
+                "bend",
+                new XAttribute("first-beat", Math.Round(100 * (a - step) / length, 2)),
+                new XAttribute("last-beat", Math.Round(100 * (b - step) / length, 2)),
+                new XElement("bend-alter", delta / 100d),
+                delta < 0 ? new XElement("release") : null
+            );
+        }
+    }
+}
+
+internal sealed class ImportedBends
+{
+    readonly record struct Motion(double At, double Until, int Delta);
+
+    readonly Dictionary<(int Staff, int Step, int String), List<Motion>> notes = [];
+
+    readonly Dictionary<(int Staff, int Step, int String), short[]> slides = [];
+
+    internal void ReadSlide(XElement item, int staff, int step, int line)
+    {
+        string? raw = item.Element("play")
+            ?.Elements("other-play")
+            .FirstOrDefault(p => (string?)p.Attribute("type") == WrittenBends.SlideType)
+            ?.Value;
+        if (raw is not { Length: > 0 and <= 1536 })
+            return;
+        var fields = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length is < 2 or > 256)
+            return;
+        var contour = new short[fields.Length];
+        for (int i = 0; i < fields.Length; i++)
+            if (
+                !short.TryParse(fields[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out contour[i])
+                || Math.Abs((int)contour[i]) > PlayedTone.SlideLimit
+            )
+                return;
+        if (contour.Any(c => Math.Abs((int)c) >= 65))
+            slides[(staff, step, line)] = contour;
+    }
+
+    static double Number(string? s, double fallback) =>
+        double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+        && double.IsFinite(value)
+            ? value
+            : fallback;
+
+    internal void Include(XElement technical, int staff, int step, int line, int offset, int length)
+    {
+        var key = (staff, step, line);
+        if (technical.Element("bend") == null)
+            return;
+        var bends = technical.Elements("bend").Take(12).ToArray();
+        for (int j = 0; j < bends.Length; j++)
+        {
+            var x = bends[j];
+            double semitones = Number(x.Element("bend-alter")?.Value, 0);
+            if (semitones == 0 || Math.Abs(semitones) > 8)
+                continue;
+            if (!notes.TryGetValue(key, out var moves))
+                notes.Add(key, moves = []);
+            if (moves.Count >= 32)
+                break;
+            bool pre = x.Element("pre-bend") != null;
+            double first = pre ? 0 : Number((string?)x.Attribute("first-beat"), (100 * j + 25d) / bends.Length);
+            double last = pre ? 0 : Number((string?)x.Attribute("last-beat"), (100 * j + 75d) / bends.Length);
+            if (first < 0 || first > last || last > 100)
+                continue;
+            int change = (int)Math.Round(semitones * 100);
+            if (pre)
+                change = Math.Abs(change);
+            else if (x.Element("release") != null)
+                change = -Math.Abs(change);
+            moves.Add(new(offset + length * first / 100, offset + length * last / 100, change));
+        }
+    }
+
+    internal bool IsSlide(int staff, int step, int line) => slides.ContainsKey((staff, step, line));
+
+    internal short[]? Curve(int staff, int step, int line, int length)
+    {
+        if (slides.TryGetValue((staff, step, line), out var slide))
+            return slide;
+        if (!notes.TryGetValue((staff, step, line), out var moves) || moves.Count == 0)
+            return null;
+        int count = Math.Clamp(length * 8 + 1, 17, 256);
+        var values = new short[count];
+        for (int k = 0; k < count; k++)
+        {
+            double time = k * length / (count - 1d);
+            double sum = 0;
+            foreach (var m in moves)
+            {
+                if (time < m.At)
+                    continue;
+                sum += time >= m.Until ? m.Delta : m.Delta * ((time - m.At) / (m.Until - m.At));
+            }
+            values[k] = (short)Math.Clamp(Math.Round(sum), -400, 400);
+        }
+        return values;
+    }
+}

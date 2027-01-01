@@ -11,10 +11,147 @@ public readonly record struct Tone(int String, int Fret)
     public override string ToString() => $"{String} 弦 · " + (Fret == 0 ? "空弦" : $"{Fret} 品");
 }
 
+public enum GuitarSound
+{
+    Clean,
+    Overdrive,
+    Nylon,
+}
+
+// The written grid and the performed notes are distinct. Values are in
+// sixteenths, relative to the written attack, so tempo changes still work.
+// Cents, when present, are evenly spaced over the sounding duration.
+public sealed record PlayedTone(
+    int String,
+    double Offset,
+    double Length,
+    int Velocity,
+    short[]? Cents = null,
+    byte[]? Expression = null
+)
+{
+    // Per control point: 20 harmonic gains, six small tuning corrections
+    // and six noise-band gains. No waveform samples or oscillator phases.
+    public byte[]? Harmonics { get; init; }
+
+    // Percent right-minus-left power and decorrelated amplitude. Stereo
+    // rendering is optional, a single mono pickup leaves both at zero.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public sbyte Pan { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public byte Spread { get; init; }
+
+    // A re-fingering can use a different string or a pre-bend. Preserve
+    // the alternating pick samples and the tuning centre of the sound.
+    // The latter is subtracted from the bend when added to the sample key.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public byte PickString { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public byte SampleShift { get; init; }
+
+    // A wide, descending or parallel movement can use a same-string slide.
+    // Keep these separate from the four-semitone bend format so older
+    // readers can still open the score and play the starting pitch.
+    public short[]? Slide { get; init; }
+
+    [JsonIgnore]
+    internal short[]? Curve => Slide ?? Cents;
+    internal const int SlideLimit = 1200;
+
+    internal static int PreBend(short[]? cents) => cents is [>= 65, ..] ? (int)Math.Round(cents[0] / 100d) : 0;
+
+    internal static bool Wide(short[]? curve)
+    {
+        if (curve != null)
+            foreach (short x in curve)
+                if (x is > 400 or < -400)
+                    return true;
+        return false;
+    }
+
+    internal static int Destination(short[] slide, int fret)
+    {
+        int far = 0;
+        foreach (int c in slide)
+            if (Math.Abs(c) > Math.Abs(far))
+                far = c;
+        return fret + (int)Math.Round(far / 100d);
+    }
+
+    internal (int Low, int High) SlideRange(int fret)
+    {
+        int lo = 0,
+            hi = 0;
+        if (Slide != null)
+            foreach (int c in Slide)
+            {
+                lo = Math.Min(lo, c);
+                hi = Math.Max(hi, c);
+            }
+        return (fret + (int)Math.Round(lo / 100d), fret + (int)Math.Round(hi / 100d));
+    }
+
+    internal PlayedTone WithCurve(short[]? curve, bool slide = false) =>
+        Wide(curve) || slide && curve?.Any(c => Math.Abs((int)c) >= 65) == true
+            ? this with
+            {
+                Cents = null,
+                Slide = curve,
+            }
+            : this with
+            {
+                Cents = curve,
+                Slide = null,
+            };
+
+    internal const int Partials = 20,
+        Detuned = 6,
+        Bands = 6,
+        Controls = Partials + Detuned + Bands;
+}
+
+// The fret is the place for the finger. A pre-bent string already
+// sounds higher at the attack. Store six small offsets without an array
+// per chord, including when a tied note crosses the bar line.
+internal readonly record struct PreBends(int Bits)
+{
+    internal int this[int line] => (Bits >> (line * 3)) & 7;
+
+    internal PreBends With(int line, int steps) => new((Bits & ~(7 << (line * 3))) | (steps << (line * 3)));
+
+    internal int Pitch(Tone tone, int capo) => tone.Pitch(capo) + this[tone.String];
+}
+
 public sealed record Hit(int Step, int Length, Tone[] Notes, int Velocity = 90)
 {
     [JsonIgnore]
     public int End => Step + Length;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PlayedTone[]? Performance { get; init; }
+
+    // The tablature names the physical fret. Listening exercises expect
+    // the note heard when that already-bent string is picked.
+    internal int AttackPitch(Tone tone, int capo)
+    {
+        int pitch = tone.Pitch(capo);
+        if (Performance != null)
+            foreach (var p in Performance)
+                if (p.String == tone.String)
+                    return Math.Min(88, pitch + PlayedTone.PreBend(p.Cents));
+        return pitch;
+    }
+
+    internal PlayedTone? SlideOn(int line)
+    {
+        if (Performance != null)
+            foreach (var n in Performance)
+                if (n.String == line && n.Slide != null)
+                    return n;
+        return null;
+    }
 }
 
 public sealed record Bar
@@ -23,7 +160,33 @@ public sealed record Bar
     public string Note { get; set; } = "";
     public List<Hit> Hits { get; set; } = [];
 
-    public Bar Copy() => this with { Hits = Hits.Select(h => h with { Notes = [.. h.Notes] }).ToList() };
+    // Relative to the score BPM so editing the overall speed preserves
+    // local timing. Omitted on constant-tempo scores, including v1.4 files.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? TempoRatio { get; set; }
+
+    public Bar Copy() =>
+        this with
+        {
+            Hits = Hits.Select(h =>
+                    h with
+                    {
+                        Notes = [.. h.Notes],
+                        Performance = h
+                            .Performance?.Select(a =>
+                                a with
+                                {
+                                    Cents = a.Cents == null ? null : [.. a.Cents],
+                                    Slide = a.Slide == null ? null : [.. a.Slide],
+                                    Expression = a.Expression == null ? null : [.. a.Expression],
+                                    Harmonics = a.Harmonics == null ? null : [.. a.Harmonics],
+                                }
+                            )
+                            .ToArray(),
+                    }
+                )
+                .ToList(),
+        };
 
     public Hit? At(int step) => Hits.FindLast(h => h.Step <= step && step < h.End);
 
@@ -53,6 +216,28 @@ public sealed record Score
     public int Numerator { get; set; } = 4;
     public int Denominator { get; set; } = 4;
     public int Capo { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public GuitarSound Sound { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool MatchTone { get; set; }
+
+    // Links are local library IDs. Neither score embeds the other.
+    public Guid? CompanionId { get; init; }
+    public double? EnsembleGain { get; set; }
+
+    [JsonIgnore]
+    public bool HasTone => Bars.Any(b => b.Hits.Any(h => h.Performance?.Any(p => p.Harmonics != null) == true));
+
+    [JsonIgnore]
+    internal int ProgramNumber =>
+        Sound switch
+        {
+            GuitarSound.Nylon => 24,
+            GuitarSound.Overdrive => 29,
+            _ => 27,
+        };
     public List<Bar> Bars { get; set; } = [];
 
     [JsonIgnore]
@@ -65,7 +250,40 @@ public sealed record Score
     public int TotalSteps => BarSize * Bars.Count;
 
     [JsonIgnore]
-    public double Seconds => TotalSteps * 15.0 / Bpm;
+    public double Seconds => TimeAt(TotalSteps);
+
+    [JsonIgnore]
+    public bool VariableTempo => Bars.Any(b => b.TempoRatio.HasValue);
+
+    public double BpmAt(int bar) => Bpm * (Bars[Math.Clamp(bar, 0, Bars.Count - 1)].TempoRatio ?? 1);
+
+    public double TimeAt(double step)
+    {
+        if (Bars.Count == 0 || step <= 0)
+            return 0;
+        int size = BarSize,
+            count = Math.Min(Bars.Count, (int)(step / size));
+        double total = 0;
+        for (int i = 0; i < count; i++)
+            total += size / (Bars[i].TempoRatio ?? 1);
+        if (count < Bars.Count)
+            total += (step - size * count) / (Bars[count].TempoRatio ?? 1);
+        return total * 15 / Bpm;
+    }
+
+    public double StepAt(double seconds)
+    {
+        double remaining = Math.Max(0, seconds) * Bpm / 15;
+        int size = BarSize;
+        for (int i = 0; i < Bars.Count; i++)
+        {
+            double ratio = Bars[i].TempoRatio ?? 1;
+            if (remaining * ratio < size)
+                return i * size + remaining * ratio;
+            remaining -= size / ratio;
+        }
+        return TotalSteps;
+    }
 
     [JsonIgnore]
     public int Pulse => Denominator == 8 && Numerator % 3 == 0 ? 6 : 16 / Denominator;
@@ -76,7 +294,27 @@ public sealed record Score
     [JsonIgnore]
     public int Count => Bars.Sum(b => b.Hits.Sum(h => h.Notes.Length));
 
+    internal bool SharesClock(Score other) =>
+        Bars.Count == other.Bars.Count
+        && Numerator == other.Numerator
+        && Denominator == other.Denominator
+        && Bpm == other.Bpm
+        && Bars.Select(b => b.TempoRatio).SequenceEqual(other.Bars.Select(b => b.TempoRatio));
+
     public Score Copy() => this with { Bars = Bars.Select(b => b.Copy()).ToList() };
+
+    static bool ValidSlide(PlayedTone note, Hit hit, int capo)
+    {
+        if (note.Cents != null || note.Slide is not { Length: >= 2 and <= 256 } curve)
+            return false;
+        int fret = hit.Notes.First(t => t.String == note.String).Fret;
+        return fret > 0
+            && curve.All(c =>
+            {
+                int target = fret + (int)Math.Round(c / 100d);
+                return Math.Abs((int)c) <= PlayedTone.SlideLimit && target >= 1 && target <= 24 - capo;
+            });
+    }
 
     public void Validate()
     {
@@ -98,6 +336,8 @@ public sealed record Score
             || Denominator is not (4 or 8)
             || BarSize > 32
             || Capo is < 0 or > 12
+            || !Enum.IsDefined(Sound)
+            || EnsembleGain is double level && (!double.IsFinite(level) || level is <= 0 or > 1)
         )
             throw new InvalidDataException("速度、拍号或变调夹位置超出范围。");
         if (Bars is null || Bars.Count is < 1 or > MaxBars)
@@ -107,6 +347,7 @@ public sealed record Score
             if (
                 bar == null
                 || bar.Hits == null
+                || bar.TempoRatio is double ratio && (!double.IsFinite(ratio) || ratio is < .75 or > 1.35)
                 || bar.Chord is null or { Length: > 16 }
                 || bar.Note is null or { Length: > 300 }
             )
@@ -135,6 +376,43 @@ public sealed record Score
                     )
                         throw new InvalidDataException("弦号或品位无效，同一弦不能同时发出两个音。");
                     used |= 1 << tone.String;
+                }
+                if (h.Performance is { } performance)
+                {
+                    if (performance.Length != h.Notes.Length)
+                        throw new InvalidDataException("每根发声的弦都需要对应的演奏数据。");
+                    foreach (var note in performance)
+                    {
+                        if (
+                            note is null
+                            || note.String is < 1 or > 6
+                            || (used & (1 << note.String)) == 0
+                            || !double.IsFinite(note.Offset)
+                            || Math.Abs(note.Offset) > .49
+                            || !double.IsFinite(note.Length)
+                            || note.Length is <= 0 or > 128
+                            || note.Velocity is < 1 or > 127
+                            || note.Cents is { Length: < 2 or > 256 }
+                            || note.Expression is { Length: < 2 or > 128 }
+                            || note.Expression?.Any(v => v > 127) == true
+                            || note.PickString > 6
+                            || note.SampleShift > 2
+                            || note.SampleShift != 0
+                                && (note.Cents == null || note.Cents.Any(c => c - 100 * note.SampleShift < -400))
+                            || note.Pan is < -100 or > 100
+                            || note.Spread > 100
+                            || note.Harmonics is { } profile
+                                && (
+                                    profile.Length < 2 * PlayedTone.Controls
+                                    || profile.Length > 128 * PlayedTone.Controls
+                                    || profile.Length % PlayedTone.Controls != 0
+                                )
+                            || note.Cents?.Any(c => Math.Abs((int)c) > 400) == true
+                            || note.Slide != null && !ValidSlide(note, h, Capo)
+                        )
+                            throw new InvalidDataException("弦号、起音、延音或音高变化超出范围。");
+                        used &= ~(1 << note.String);
+                    }
                 }
                 last = h.End;
             }
@@ -205,6 +483,16 @@ public readonly record struct GlyphEvent(int Step, int Length, Tone[]? Notes, bo
     public bool Rest => Notes is null;
     public bool Dotted => Length is 3 or 6 or 12 or 24;
 
+    // A MusicXML chord can combine a new attack with one or more strings
+    // held over from the previous event. Only the latter receive ties.
+    internal int FromStrings { get; init; }
+    internal int ToStrings { get; init; }
+    internal PreBends Bends { get; init; }
+
+    internal bool From(int line) => TieIn || (FromStrings & (1 << line)) != 0;
+
+    internal bool To(int line) => TieOut || (ToStrings & (1 << line)) != 0;
+
     // Split non-standard lengths and fill gaps so the displayed rhythm always
     // adds up to the time signature. Tied fragments are never re-attacked.
     public static IEnumerable<GlyphEvent> Build(Bar bar, int size)
@@ -222,7 +510,7 @@ public readonly record struct GlyphEvent(int Step, int Length, Tone[]? Notes, bo
             yield return part;
     }
 
-    static IEnumerable<GlyphEvent> Parts(int start, int end, Tone[]? notes)
+    internal static IEnumerable<GlyphEvent> Parts(int start, int end, Tone[]? notes)
     {
         for (int pos = start; pos < end; )
         {

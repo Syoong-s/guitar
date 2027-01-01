@@ -216,6 +216,8 @@ internal sealed partial class MainWindow
         }
         ActionItem("打开练习室", "guitar", () => OpenSong(item.Id));
         ActionItem("曲谱信息", "pencil", () => DetailsDialog(Store.Read(item.Id)));
+        if (Page == View.Practice && Song is { } song && song.Id == item.Id && NeckFit.Needed(song))
+            ActionItem("适配 22 品吉他", "guitar", () => AdaptNeck(song));
         ActionItem("创建副本", "copy", () => Duplicate(item));
         ActionItem("导出曲谱或音频", "download", () => ExportDialog(Store.Read(item.Id)));
         menu.Children.Add(Line().Space(t: 5, b: 5));

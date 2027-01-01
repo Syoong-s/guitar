@@ -101,7 +101,7 @@ public sealed partial class ScoreFollower
             {
                 ulong notes = 0;
                 foreach (var tone in hit.Notes)
-                    notes |= 1UL << (tone.Pitch(song.Capo) - GuitarListener.First);
+                    notes |= 1UL << (hit.AttackPitch(tone, song.Capo) - GuitarListener.First);
                 int virtualStep = ((b - from) * passes + p) * size + hit.Step;
                 cues[n++] = new Cue(b * size + hit.Step, virtualStep, p + 1, false, false, notes);
             }

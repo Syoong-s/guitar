@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using FretStudio;
@@ -24,6 +25,46 @@ internal static partial class Program
         output.Save(file);
         captures++;
         Console.WriteLine($"{name}  {bitmap.PixelWidth}x{bitmap.PixelHeight}");
+    }
+
+    static void CheckTextCommands(TextBox field, ContextMenu menu)
+    {
+        // Intercept paste so this test never inspects or changes the user's clipboard.
+        int queries = 0;
+        bool available = false;
+        bool pasted = false;
+        CommandManager.AddPreviewCanExecuteHandler(field, (_, e) =>
+        {
+            if (e.Command != ApplicationCommands.Paste)
+                return;
+            queries++;
+            e.CanExecute = available;
+            e.Handled = true;
+        });
+        CommandManager.AddPreviewExecutedHandler(field, (_, e) =>
+        {
+            if (e.Command != ApplicationCommands.Paste)
+                return;
+            pasted = true;
+            e.Handled = true;
+        });
+        CommandManager.InvalidateRequerySuggested();
+        Pump();
+        Check(queries == 0, "closed text menu queried clipboard");
+        var paste = menu.Items.OfType<MenuItem>().Single(item => item.InputGestureText == "Ctrl+V");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Check(!paste.IsEnabled && queries > 0, "empty clipboard on open");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        available = true;
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Check(paste.IsEnabled, "clipboard state changed between opens");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        paste.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Check(pasted, "text command lost after menu closed");
+        int count = queries;
+        CommandManager.InvalidateRequerySuggested();
+        Pump();
+        Check(queries == count, "closed text menu kept listening to commands");
     }
 
     static void Surfaces()
@@ -69,6 +110,7 @@ internal static partial class Program
             var menu = field.ContextMenu!;
             menu.PlacementTarget = field;
             menu.Style = (Style)Application.Current.FindResource(typeof(ContextMenu));
+            CheckTextCommands(field, menu);
             menu.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             menu.Arrange(new Rect(menu.DesiredSize));
             menu.UpdateLayout();

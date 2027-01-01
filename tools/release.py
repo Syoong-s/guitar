@@ -2,14 +2,14 @@
 import argparse
 import hashlib
 import os
-from pathlib import Path
 import platform
 import shutil
 import struct
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
-from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 ART = ROOT / 'artifacts'
@@ -82,22 +82,25 @@ def sources():
             if file.parent == ROOT / 'docs/media' and file.suffix.lower() in {'.gif', '.mp4'}:
                 yield file
                 continue
-            if file.suffix.lower() in {'.cs', '.xaml', '.csproj', '.bin', '.otf', '.png', '.ico', '.manifest',
+            if file.suffix.lower() in {'.cs', '.xaml', '.csproj', '.onnx', '.bin', '.otf', '.png', '.ico', '.manifest',
                                        '.py', '.ps1', '.yml', '.txt', '.md', '.mp3', '.mid', '.musicxml', '.fret',
-                                       '.csv'} or file.name in {'icons.json', 'packages.lock.json'}:
+                                       '.csv'} or file.name in {'icons.json', 'packages.lock.json',
+                                                                'electric-sources.json', 'timbre.json'}:
                 yield file
 
 
-def package(directory):
+def package(directory, *, zip_only=False):
     for rid, machine in ARCHES.items():
         source = ART / rid / 'FretStudio.exe'
         check_pe(source, machine)
         target = directory / f'{PREFIX}-{rid}.exe'
-        shutil.copy2(source, target)
+        if not zip_only:
+            shutil.copy2(source, target)
         with ZipFile(target.with_suffix('.zip'), 'w', ZIP_DEFLATED) as package:
-            package.write(target, 'FretStudio.exe', compress_type=ZIP_STORED)
+            package.write(source, 'FretStudio.exe', compress_type=ZIP_STORED)
             package.write(ROOT / 'LICENSE', 'LICENSE')
             package.write(ROOT / 'docs/QuickStart.md', '快速上手.md')
+            package.write(ROOT / 'docs/Transcription.md', '电吉他识谱.md')
             package.writestr('便携启动.cmd', '@echo off\r\nstart "" "%~dp0FretStudio.exe" --portable\r\n')
             for example in ('海岸晨光.mp3', '海岸晨光.fret', '海岸晨光.mid', '海岸晨光.musicxml',
                             '微光练习曲.fret', '越岭练习曲.fret'):
@@ -124,12 +127,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package-only', action='store_true',
                         help='Package already verified builds in artifacts/win-*.')
+    parser.add_argument('--zip-only', action='store_true',
+                        help='Skip duplicate standalone executable copies in dist.')
     args = parser.parse_args()
     if not args.package_only:
         build()
     ART.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ART) as stage:
-        package(Path(stage))
+        package(Path(stage), zip_only=args.zip_only)
 
 
 if __name__ == '__main__':

@@ -3,17 +3,23 @@ using System.Text;
 using System.Xml.Linq;
 using AlphaTab.Core.EcmaScript;
 using AlphaTab.Importer;
+using FretStudio.Audio;
 using FretStudio.Data;
 using FretStudio.Music;
 
 namespace FretStudio.Formats;
 
-public sealed record TrackChoice(string Label, Score Score, string Detail);
+public sealed record TrackChoice(string Label, Score Score, string Detail)
+{
+    internal bool Paired { get; init; }
+    internal bool Native { get; init; }
+}
 
 public static class ScoreFiles
 {
     public const string AudioTypes = "*.mp3;*.wav;*.m4a;*.aac;*.flac;*.wma;*.mp4;*.aif;*.aiff";
-    public const string ScoreTypes = "*.fret;*.gp;*.gp3;*.gp4;*.gp5;*.gpx;*.musicxml;*.mxl;*.xml;*.mid;*.midi";
+    public const string ScoreTypes =
+        "*.fret;*.zip;*.gp;*.gp3;*.gp4;*.gp5;*.gpx;*.musicxml;*.mxl;*.xml;*.mid;*.midi";
 
     public static bool IsAudio(string path) =>
         AudioTypes.Split(';').Contains("*" + Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
@@ -22,10 +28,12 @@ public static class ScoreFiles
     {
         cancel.ThrowIfCancellationRequested();
         string ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext == ".zip")
+            return GuitarBundle.ReadScores(path, cancel);
         if (ext == ".fret")
         {
-            var s = Files.ReadScore(path) with { Id = Guid.NewGuid() };
-            return [new(s.Title, s, "弦页曲谱")];
+            var s = Files.ReadScore(path) with { Id = Guid.NewGuid(), CompanionId = null };
+            return [new(s.Title, s, "弦页曲谱") { Native = true }];
         }
         if (!ScoreTypes.Split(';').Contains("*" + ext))
             throw new InvalidDataException(
@@ -172,6 +180,31 @@ public static class ScoreFiles
         return result;
     }
 
+    // The player stores one tempo per measure. Integrate any MIDI tempo
+    // events inside a measure so that downbeats round-trip at the same time.
+    internal static void ApplyTempo(Score score, Dictionary<int, double> changes)
+    {
+        if (changes.Count < 2 || changes.Values.Any(v => !double.IsFinite(v) || v <= 0))
+            return;
+        double current = score.Bpm;
+        double[] ratios = new double[score.Bars.Count];
+        for (int i = 0; i < score.Bars.Count; i++)
+        {
+            double length = 0;
+            for (int j = 0; j < score.BarSize; j++)
+            {
+                current = changes.GetValueOrDefault(i * score.BarSize + j, current);
+                length += score.Bpm / current;
+            }
+            double speed = score.BarSize / length;
+            if (speed is < .75 or > 1.35)
+                return;
+            ratios[i] = speed;
+        }
+        for (int i = 0; i < ratios.Length; i++)
+            score.Bars[i].TempoRatio = ratios[i];
+    }
+
     public static void Write(Score s, Stream output, string ext, CancellationToken cancel = default)
     {
         s.Validate();
@@ -182,7 +215,7 @@ public static class ScoreFiles
                 break;
             case ".mid":
             case ".midi":
-                Midi.Write(output, s);
+                Midi.Write(output, s, cancel);
                 break;
             case ".xml":
             case ".musicxml":
@@ -227,23 +260,29 @@ public static class ScoreFiles
                     new XElement(
                         "score-part",
                         new XAttribute("id", "P1"),
-                        new XElement("part-name", "Guitar"),
+                        new XElement("part-name", song.Sound == GuitarSound.Nylon ? "Guitar" : "Electric Guitar"),
                         new XElement(
                             "score-instrument",
                             new XAttribute("id", "P1-I1"),
-                            new XElement("instrument-name", "Acoustic Guitar")
+                            new XElement(
+                                "instrument-name",
+                                song.Sound == GuitarSound.Nylon ? "Acoustic Guitar" : "Electric Guitar"
+                            )
                         ),
                         new XElement(
                             "midi-instrument",
                             new XAttribute("id", "P1-I1"),
                             new XElement("midi-channel", 1),
-                            new XElement("midi-program", 25)
+                            new XElement("midi-program", song.ProgramNumber + 1)
                         )
                     )
                 ),
                 part
             )
         );
+        var performance = PerformanceMap.Build(song);
+        var written = WrittenPart.Engrave(song, performance, true);
+        var bends = new WrittenBends(performance);
         for (int i = 0; i < song.Bars.Count; i++)
         {
             var bar = song.Bars[i];
@@ -279,15 +318,17 @@ public static class ScoreFiles
                                 new XElement("per-minute", song.Bpm)
                             )
                         ),
-                        new XElement("sound", new XAttribute("tempo", song.Bpm))
+                        new XElement("sound", new XAttribute("tempo", song.BpmAt(i)))
                     )
                 );
             }
+            else if (song.BpmAt(i) != song.BpmAt(i - 1))
+                measure.Add(new XElement("sound", new XAttribute("tempo", song.BpmAt(i))));
             if (bar.Chord.Length > 0)
                 measure.Add(
                     new XElement("direction", new XElement("direction-type", new XElement("words", bar.Chord)))
                 );
-            foreach (var glyph in GlyphEvent.Build(bar, song.BarSize))
+            foreach (var glyph in written[i])
             {
                 var notes = glyph.Notes ?? [default];
                 for (int j = 0; j < notes.Length; j++)
@@ -307,26 +348,39 @@ public static class ScoreFiles
                         glyph.Rest ? new XElement("rest") : Pitch(tone.Pitch(song.Capo)),
                         new XElement("duration", glyph.Length)
                     );
-                    if (glyph.TieIn)
+                    bool tieIn = glyph.From(tone.String),
+                        tieOut = glyph.To(tone.String);
+                    if (tieIn)
                         n.Add(new XElement("tie", new XAttribute("type", "stop")));
-                    if (glyph.TieOut)
+                    if (tieOut)
                         n.Add(new XElement("tie", new XAttribute("type", "start")));
                     n.Add(new XElement("type", type));
                     if (glyph.Dotted)
                         n.Add(new XElement("dot"));
                     if (!glyph.Rest)
+                    {
                         n.Add(
                             new XElement(
                                 "notations",
-                                glyph.TieIn ? new XElement("tied", new XAttribute("type", "stop")) : null,
-                                glyph.TieOut ? new XElement("tied", new XAttribute("type", "start")) : null,
+                                tieIn ? new XElement("tied", new XAttribute("type", "stop")) : null,
+                                tieOut ? new XElement("tied", new XAttribute("type", "start")) : null,
                                 new XElement(
                                     "technical",
                                     new XElement("string", tone.String),
-                                    new XElement("fret", tone.Fret)
+                                    new XElement("fret", tone.Fret),
+                                    bends.At(
+                                        i * song.BarSize + glyph.Step,
+                                        glyph.Length,
+                                        tone.String,
+                                        tieIn,
+                                        tone.Fret
+                                    )
                                 )
                             )
                         );
+                        if (!tieIn)
+                            n.Add(bends.Play(i * song.BarSize + glyph.Step, tone.String));
+                    }
                     measure.Add(n);
                 }
             }

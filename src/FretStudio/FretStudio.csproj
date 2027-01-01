@@ -11,17 +11,33 @@
     <!-- Map extracted assemblies from disk instead of retaining decompressed images in private memory. -->
     <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeAllContentForSelfExtract>
     <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <Microsoft_AI_DirectML_SkipDebugLayerCopy>true</Microsoft_AI_DirectML_SkipDebugLayerCopy>
     <EnableCompressionInSingleFile Condition="'$(PublishSingleFile)' == 'true'">true</EnableCompressionInSingleFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../FretStudio.Core/FretStudio.Core.csproj" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
     <PackageReference Include="NAudio.WinMM" Version="2.3.0" />
     <PackageReference Include="NAudio.Wasapi" Version="2.3.0" />
     <Resource Include="Assets/*.otf;Assets/*.ico;Assets/*.png" />
     <EmbeddedResource Include="Assets/icons.json" LogicalName="Icons" />
+    <EmbeddedResource Include="Assets/htdemucs_6s.onnx" LogicalName="GuitarSeparation" />
+    <EmbeddedResource Include="Assets/context.onnx" LogicalName="GuitarContext" />
+    <EmbeddedResource Include="Assets/pickup.onnx" LogicalName="GuitarPickup" />
+    <EmbeddedResource Include="Assets/technique.onnx" LogicalName="GuitarTechnique" />
+    <EmbeddedResource Include="Assets/parts.onnx" LogicalName="GuitarParts" />
+    <EmbeddedResource Include="Assets/stage.onnx" LogicalName="GuitarStage" />
+    <EmbeddedResource Include="Assets/tracking.onnx" LogicalName="GuitarTracking" />
+    <EmbeddedResource Include="Assets/confidence.onnx" LogicalName="GuitarConfidence" />
+    <EmbeddedResource Include="Assets/recovery.onnx" LogicalName="GuitarRecovery" />
     <EmbeddedResource Include="../../LICENSE" LogicalName="Licenses.Fret Studio (MIT).txt" />
     <EmbeddedResource Include="../../third-party/*.txt" LogicalName="Licenses.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="FretStudio.DesktopTests" />
     <Using Include="System.IO" />
   </ItemGroup>
+  <Target Name="ExcludeNativeDeveloperFiles" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'DirectML.pdb' Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'onnxruntime.lib'" />
+    </ItemGroup>
+  </Target>
 </Project>

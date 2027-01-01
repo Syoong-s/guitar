@@ -95,6 +95,7 @@ internal sealed class TabGrid : FrameworkElement
             );
             Line(dc, new Pen(Theme.Brush("Switch"), .65 + n * .08), Left, y, ActualWidth - 5, y);
         }
+        DrawHolds(dc);
         foreach (var h in bar.Hits)
         foreach (var n in h.Notes)
         {
@@ -122,5 +123,41 @@ internal sealed class TabGrid : FrameworkElement
             true
         );
         Line(dc, bold, ActualWidth - 5, Top, ActualWidth - 5, Top + Row * 6);
+    }
+
+    void DrawHolds(DrawingContext dc)
+    {
+        // Include tails entering from earlier bars. No performed duration
+        // exceeds 128 grid units, regardless of the length of the song.
+        int size = Score.BarSize;
+        var pen = new Pen(Theme.Brush("BeatLine"), 2);
+        Span<double> stop = stackalloc double[7];
+        stop.Fill(size);
+        for (int b = BarIndex; b >= 0 && (BarIndex - b - 1) * size <= 128; b--)
+        {
+            var hits = Score.Bars[b].Hits;
+            for (int i = hits.Count - 1; i >= 0; i--)
+            {
+                var hit = hits[i];
+                double at = (b - BarIndex) * size + hit.Step;
+                foreach (var n in hit.Notes)
+                {
+                    if (hit.Performance?.FirstOrDefault(p => p.String == n.String) is { } p)
+                    {
+                        double to = Math.Min(stop[n.String], at + p.Offset + p.Length);
+                        double x = Left + Math.Max(0, at + .5) * Size;
+                        double end = Left + to * Size;
+                        double y = Top + (n.String - .5) * Row;
+                        if (end > x + 4)
+                        {
+                            Line(dc, pen, x, y, end, y);
+                            if (to < size)
+                                Line(dc, pen, end, y - 3, end, y + 3);
+                        }
+                    }
+                    stop[n.String] = at;
+                }
+            }
+        }
     }
 }

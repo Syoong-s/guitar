@@ -18,6 +18,48 @@ https://freesound.org/people/j_e_f_f_g/
 CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
 Eight individual CC0 notes, resampled, level matched and faded for playback.
 
+FreePats individual instrument samples
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+https://github.com/freepats/electric-guitar-FSBS-clean
+https://github.com/freepats/electric-guitar-FSBS-direct
+Clean and direct pickup recordings trimmed, filtered, compressed, resampled
+and processed with short reflections. The direct bank also uses saturation.
+See tools/pack-electric.py and tools/electric-sources.json for the pinned
+revisions, sample paths and hashes. Only takes 01 and 02 are used by the
+included player and the synthetic training examples.
+
+Training-only CC0 instrument samples, also from https://github.com/freepats
+electric-bass-YR, electric-guitar-FSBS-dist1, electric-guitar-FSBS-jazz,
+fm-piano1, old-piano-FB, synth-bass-1, synth-brass-2, synth-pad-choir,
+synth-strings-1, synthesizer-percussion and upright-piano-KW.
+See tools/train-pickup/timbre.json for individual sources and SHA-256.
+Fret Studio's pickup, context, technique, parts, stage, tracking,
+recovery and confidence weights were trained for this project. Training includes generated
+exercises and the additional sources listed below. The stage and recovery
+training mixtures were processed with the HTDemucs ONNX export credited
+below. The third direct pickup take is reserved for local test exercises.
+See tools/train-pickup for scripts, model hashes and sample provenance.
+
+Additional training data for tracking, recovery, stage and confidence
+GuitarSet, v1.1.0. Qingyang Xi, Rachel M. Bittner, Johan Pauwels,
+Xuzhou Ye and Juan P. Bello (2018).
+https://doi.org/10.5281/zenodo.3371780
+Mono pickup mixtures and per-string annotations from players 00-04.
+
+Guitar-TECHS. Hegel Emmanuel Pedroza Villalobos, Termeh Taheri,
+Wallace Abreu, Ryan Corey and Iran R. Roman (2025).
+https://doi.org/10.5281/zenodo.14963133
+Electric single notes, scales, chords, direct and amplifier microphone
+signals and MIDI labels from P1 and P2.
+
+Both dataset records specify Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+Training transformations include resampling, alignment, selection of
+events, pitch and time changes, mixing, added effects and conversion
+of pitch and string labels to time-frequency targets. The recordings
+and source annotations are not shipped with the application. No endorsement
+of Fret Studio by the authors is implied. See tools/train-pickup/README.md.
+
 NAudio (Core, WinMM, Wasapi)
 Copyright Mark Heath and contributors. MIT.
 https://github.com/naudio/NAudio
@@ -40,3 +82,19 @@ https://github.com/CoderLine/alphaSkia/tree/a944d1c029ee1a59ef7ba69f6aedaee2dd62
 Lucide 0.468.0 and Feather
 Selected line icons converted to WPF geometries (ISC and MIT).
 https://lucide.dev/license
+
+HTDemucs (htdemucs_6s)
+Copyright (c) Meta Platforms, Inc. and affiliates. MIT License.
+https://github.com/facebookresearch/demucs
+ONNX export by StemSplit, copyright (c) 2026 StemSplit. MIT License.
+https://github.com/StemSplit/demucs-onnx
+https://huggingface.co/StemSplitio/htdemucs-6s-onnx
+Repacked with tools/pack-separator.py. Spectral transforms run in Fret Studio
+and attention is evaluated in smaller slices. The trained weights are unchanged.
+
+ONNX Runtime 1.24.4 for DirectML
+Copyright (c) Microsoft Corporation. MIT License.
+https://github.com/microsoft/onnxruntime
+Microsoft DirectML 1.15.4 for Windows
+https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4
+See DirectML-LICENSE, DirectML-NOTICES, ONNXRuntime-LICENSE and ONNXRuntime-NOTICES.

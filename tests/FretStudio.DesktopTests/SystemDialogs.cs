@@ -175,7 +175,7 @@ internal static partial class Program
             );
         }
 
-        static void Test(string title, string button)
+        static void Test(string title, string button, Action? open = null)
         {
             var owner = new WindowInteropHelper(w).Handle;
             uint ui = GetCurrentThreadId();
@@ -222,7 +222,10 @@ internal static partial class Program
                 Environment.Exit(2);
             });
             string before = w.ModalTitle;
-            Click(button);
+            if (open == null)
+                Click(button);
+            else
+                open();
             cancel.GetAwaiter().GetResult();
             Check(w.ModalTitle == before, "native cancel returned to an unexpected panel");
             w.CloseModal();
@@ -231,11 +234,26 @@ internal static partial class Program
         public static void Run()
         {
             w.ImportDialog();
-            Test("选择音乐", "从音乐识谱");
+            Test("选择音乐", "专业识谱");
+            w.ImportDialog();
+            Test("选择音乐", "标准识谱");
+            w.ImportDialog();
+            Test("选择音乐", "快速识谱");
             w.ImportDialog();
             Test("选择曲谱", "打开已有曲谱");
             w.ExportDialog(w.Song!);
             Test("导出弦页曲谱", "选择位置");
+            w.ImportDialog();
+            var pair = FretStudio.MainWindow.CreatePartsDialog("演示 / 双轨");
+            Check(
+                pair.FilterIndex == 1
+                    && pair.Filter.StartsWith("按谱生成")
+                    && pair.Filter.Contains("|分离原声")
+                    && pair.FileName.EndsWith(".zip")
+                    && !pair.FileName.Contains('/'),
+                "score-derived WAVs are the default"
+            );
+            Test("导出双轨", "", () => pair.ShowDialog(w));
             w.SettingsDialog();
             Test("选择曲谱保存目录", "更改目录");
             w.Recover(new IOException("无可用曲谱库"));

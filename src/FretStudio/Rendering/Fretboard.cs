@@ -21,6 +21,7 @@ internal sealed class Fretboard : FrameworkElement
     Tone[] held = [],
         upcoming = [];
     int[] fingers = [];
+    PreBends bends;
     DrawingGroup? background;
     Tone? hover;
     int shift,
@@ -36,6 +37,7 @@ internal sealed class Fretboard : FrameworkElement
     double Zero => ActualWidth < 450 ? 51 : 66;
     double Usable => ActualWidth - Zero - 12;
     public event Action<Tone>? Pick;
+    internal ReadOnlySpan<Tone> Held => held;
     internal int FirstFret => shift + 1;
     internal int LastFret => shift + visible;
 
@@ -74,7 +76,15 @@ internal sealed class Fretboard : FrameworkElement
         };
     }
 
-    public void Set(Tone[] tones, int key, int style, bool mirror, Tone[] next, int[] hand)
+    public void Set(
+        Tone[] tones,
+        int key,
+        int style,
+        bool mirror,
+        Tone[] next,
+        int[] hand,
+        PreBends preBends = default
+    )
     {
         if (
             held.AsSpan().SequenceEqual(tones)
@@ -82,6 +92,7 @@ internal sealed class Fretboard : FrameworkElement
             && key == capo
             && lefty == mirror
             && upcoming.AsSpan().SequenceEqual(next)
+            && bends == preBends
             && fingers.AsSpan().SequenceEqual(hand)
         )
             return;
@@ -90,6 +101,7 @@ internal sealed class Fretboard : FrameworkElement
         held = tones;
         upcoming = next;
         fingers = hand;
+        bends = preBends;
         capo = key;
         mode = style;
         lefty = mirror;
@@ -192,7 +204,7 @@ internal sealed class Fretboard : FrameworkElement
             dc.DrawEllipse(S.Color[t.String], null, p, r, r);
             string value = mode switch
             {
-                0 => Guitar.Name(t.Pitch(capo), false),
+                0 => Guitar.Name(bends.Pitch(t, capo), false),
                 2 => "",
                 3 => fingers.Length > t.String && fingers[t.String] >= 0 ? fingers[t.String].ToString() : "",
                 _ => t.Fret.ToString(),

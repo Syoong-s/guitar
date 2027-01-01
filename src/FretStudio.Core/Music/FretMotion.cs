@@ -50,6 +50,9 @@ public sealed class FretMotion
         velocity;
 
     public FretMotion(Score song, PlayOptions options)
+        : this(song, options, PerformanceMap.Build(song)) { }
+
+    internal FretMotion(Score song, PlayOptions options, PerformanceMap? timeline)
     {
         options = options.For(song);
         loop = options.Loop;
@@ -73,15 +76,39 @@ public sealed class FretMotion
         // sides. Thus every pose contributing to a frame already contains
         // the sounding grip and the approaching change, including sustains.
         var notes = new uint[length];
-        for (int bar = first; bar <= last; bar++)
-            foreach (var hit in song.Bars[bar].Hits)
+        if (timeline != null)
+        {
+            // Keep a ringing string in frame after a new chord or bar.
+            // Re-fretting stops the old tone at exactly the playback cutoff.
+            foreach (var note in timeline.Notes)
             {
-                uint mask = 0;
-                foreach (var tone in hit.Notes)
-                    if (tone.Fret != 0)
-                        mask |= 1u << tone.Fret;
-                notes.AsSpan((bar - first) * size + hit.Step, hit.Length).Fill(mask);
+                if (note.Written < start || note.Written >= start + length)
+                    continue;
+                int fret = note.Pitch - Guitar.Open[note.String] - song.Capo;
+                if (fret == 0)
+                    continue;
+                uint mask = 1u << fret;
+                if (note.Slide && note.Cents != null)
+                    foreach (int delta in note.Cents)
+                        mask |= 1u << Math.Clamp(fret + (int)Math.Round(delta / 100d), 1, 24 - song.Capo);
+                int from = Math.Max(0, (int)Math.Floor(note.Start) - start);
+                int until = Math.Min(length, (int)Math.Ceiling(note.End) - start);
+                for (int k = from; k < until; k++)
+                    notes[k] |= mask;
             }
+        }
+        else
+            for (int bar = first; bar <= last; bar++)
+                foreach (var hit in song.Bars[bar].Hits)
+                {
+                    uint mask = 0;
+                    int at = (bar - first) * size + hit.Step;
+                    foreach (var tone in hit.Notes)
+                        if (tone.Fret != 0)
+                            mask |= 1u << tone.Fret;
+                    for (int k = at; k < at + hit.Length; k++)
+                        notes[k] |= mask;
+                }
         Plan(notes, behind, ahead);
         BridgeRests((int)Math.Ceiling(radius));
         Stabilize(24 - song.Capo, (int)Math.Ceiling(2 * radius + stepsPerSecond * .6));

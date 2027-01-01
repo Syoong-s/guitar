@@ -15,7 +15,7 @@ internal sealed partial class MainWindow
         var state = Engine.State;
         if (!force && state.Running && WindowState == WindowState.Minimized)
             return;
-        if (!force && state.Running)
+        if (!force)
             state = sound.Presented(state);
         int pass = micMode ? followPass : state.BarPass;
         if (state.Speed != Options.Speed)
@@ -36,8 +36,11 @@ internal sealed partial class MainWindow
         {
             updatingUI = false;
         }
-        double elapsed = state.Step * 15 / Song.Bpm;
+        double elapsed = Song.TimeAt(state.Step);
         timeText!.Text = Guitar.Clock(elapsed);
+        var performance = scoreView.Performance;
+        bool gripChanged =
+            performance?.UpdateGrip(Options, state.Step + (liveSession == null ? 0 : liveFraction), pass) == true;
         if (
             activeStep == local
             && activeBar == bar
@@ -46,15 +49,25 @@ internal sealed partial class MainWindow
             && state.CountDown == 0
             && playButton!.Content is Controls.Icon
         )
+        {
+            // A strum or a release can occur between written grid steps.
+            if (gripChanged)
+                ShowTones(performance!.Grip, performance.Single, performance.Bends);
             return;
+        }
         displayedPass = pass;
         activeStep = local;
         activeBar = bar;
         var b = Song.Bars[bar];
         Item.ResumeBar = state.Finished ? 0 : bar;
         scoreView.Move(bar, local, Prefs.AutoPage && state.Running);
-        var hit = b.At(local);
-        ShowTones(hit?.Notes ?? []);
+        if (performance != null)
+            ShowTones(performance.Grip, performance.Single, performance.Bends);
+        else
+        {
+            var hit = b.At(local);
+            ShowTones(hit?.Notes ?? [], hit);
+        }
         measureText!.Text = $"第 {bar + 1} / {Song.Bars.Count} 小节";
         bool mark = Item.Marks.Contains(bar);
         markButton!.WithIcon("bookmark", mark).Fg(mark ? "Accent" : "Muted");
@@ -96,7 +109,7 @@ internal sealed partial class MainWindow
         PageInfo();
     }
 
-    void ShowTones(Tone[] tones)
+    void ShowTones(Tone[] tones, Hit? hit = null, PreBends bends = default)
     {
         if (board == null || Song == null)
             return;
@@ -118,19 +131,34 @@ internal sealed partial class MainWindow
                         displayedPass < Options.PlaysPerBar
                     )
                     : [];
-            board.Set(tones, Song.Capo, Prefs.BoardLabels, Prefs.LeftHanded, next, fingers);
+            board.Set(tones, Song.Capo, Prefs.BoardLabels, Prefs.LeftHanded, next, fingers, bends);
         }
         if (micMode)
             return;
+        string Single(Tone tone)
+        {
+            int pitch = tone.Pitch(Song.Capo);
+            int attack = hit?.AttackPitch(tone, Song.Capo) ?? pitch;
+            string motion =
+                attack > pitch ? $" · 预推 {attack - pitch} 个半音"
+                : hit?.SlideOn(tone.String) is { } guide
+                    ? $" → {PlayedTone.Destination(guide.Slide!, tone.Fret)} 品"
+                : "";
+            return $"{Guitar.Name(attack)}    {tone}{motion}";
+        }
+        string ChordPosition(Tone tone)
+        {
+            string fret = tone.Fret == 0 ? "空弦" : tone.Fret + " 品";
+            string push = bends[tone.String] > 0 ? $" 预推 {bends[tone.String]} 半音" : "";
+            return $"{tone.String} 弦 {fret}{push}";
+        }
         positionText!.Text = tones.Length switch
         {
             0 => "休止",
-            1 => $"{Guitar.Name(tones[0].Pitch(Song.Capo))}    {tones[0]}",
+            1 => Single(tones[0]),
             _ => string.Join(
                 "  ·  ",
-                tones
-                    .OrderByDescending(t => t.String)
-                    .Select(t => $"{t.String} 弦 {(t.Fret == 0 ? "空弦" : t.Fret + " 品")}")
+                tones.OrderByDescending(t => bends[t.String] * 7 + t.String).Select(ChordPosition)
             ),
         };
     }
@@ -208,7 +236,10 @@ internal sealed partial class MainWindow
         previewTone = null;
         RefreshPractice(true);
         if (preview && !Engine.State.Running && !micMode && Song.Bars[target].At(local) is Hit h)
-            Hear(h.Notes);
+        {
+            Engine.AuditionHit(target, h);
+            StartAudition();
+        }
     }
 
     void MoveBar(int by)
@@ -274,6 +305,13 @@ internal sealed partial class MainWindow
         if (Engine == null)
             return;
         Engine.Audition(tones);
+        StartAudition();
+    }
+
+    void StartAudition()
+    {
+        if (Engine == null)
+            return;
         if (!Testing)
             sound.Start(Engine);
         clock.Start();
@@ -378,6 +416,8 @@ internal sealed partial class MainWindow
             return;
         }
         var state = Engine.State;
+        if (state.Finished && practiceTime.IsRunning)
+            state = sound.Presented(state);
         if (state.Running || practiceTime.IsRunning && !micMode)
         {
             if (practiceTime.Elapsed.TotalSeconds >= 1 || !state.Running)

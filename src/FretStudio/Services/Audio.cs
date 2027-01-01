@@ -3,15 +3,19 @@ using NAudio.Wave.SampleProviders;
 
 namespace FretStudio.Services;
 
-internal sealed class PlayerOutput(Player player) : IWaveProvider
+internal sealed class PlayerOutput(Player player, bool forceMono = false) : IWaveProvider
 {
-    public WaveFormat WaveFormat { get; } = new(Player.Rate, 16, 1);
+    public WaveFormat WaveFormat { get; } = new(Player.Rate, 16, player.Stereo && !forceMono ? 2 : 1);
     float[] samples = [];
     readonly Lock gate = new();
 
     // WaveOut has several buffers in flight. Keep their musical positions
     // to draw what is audible now instead of the next queued attack.
-    readonly record struct Block(long Start, int Length, PlayState From, PlayState To);
+    readonly record struct Block(long Start, int Length, List<Player.ClockPoint> Points);
+
+    // Swap lists under the presentation lock. The render thread never
+    // edits a list while it can still be read by the UI.
+    List<Player.ClockPoint> rendering = new(4);
 
     readonly Block[] blocks = new Block[8];
     long frames;
@@ -26,15 +30,10 @@ internal sealed class PlayerOutput(Player player) : IWaveProvider
                 var b = blocks[(cursor - i) & 7];
                 if (frame < b.Start || frame >= b.Start + b.Length)
                     continue;
-                double fraction = (double)(frame - b.Start) / b.Length;
-                if (b.From.LeadSteps > 0)
-                    return b.From with
-                    {
-                        LeadSteps = Math.Max(0, b.From.LeadSteps + (b.To.LeadSteps - b.From.LeadSteps) * fraction),
-                    };
-                if (b.From.BarPass == b.To.BarPass && b.To.Repeats == b.From.Repeats && b.To.Step >= b.From.Step)
-                    return b.From with { Step = b.From.Step + (b.To.Step - b.From.Step) * fraction };
-                return fraction < .5 ? b.From : b.To;
+                int offset = (int)(frame - b.Start);
+                for (int j = b.Points.Count - 1; j >= 0; j--)
+                    if (b.Points[j].Frame <= offset)
+                        return b.Points[j].At(offset);
             }
         }
         return fallback;
@@ -42,16 +41,18 @@ internal sealed class PlayerOutput(Player player) : IWaveProvider
 
     public int Read(byte[] buffer, int offset, int count)
     {
-        int size = count / 2;
+        int length = count / WaveFormat.BlockAlign;
+        int size = length * WaveFormat.Channels;
         if (samples.Length < size)
             samples = new float[size];
-        var from = player.State;
-        player.Render(samples.AsSpan(0, size));
-        var to = player.State;
+        player.Render(samples.AsSpan(0, size), WaveFormat.Channels == 2, rendering);
         lock (gate)
         {
-            blocks[cursor++ & 7] = new(frames, size, from, to);
-            frames += size;
+            int slot = cursor++ & 7;
+            var expired = blocks[slot].Points;
+            blocks[slot] = new(frames, length, rendering);
+            rendering = expired ?? new(4);
+            frames += length;
         }
         for (int i = 0; i < size; i++)
         {
@@ -73,12 +74,13 @@ internal sealed class Sound : IDisposable
 
     public PlayState Presented(PlayState fallback)
     {
-        if (output == null || provider == null || !fallback.Running)
+        // The last buffer may still be playing after Render has reached the end.
+        if (output == null || provider == null || !(fallback.Running || fallback.Finished))
             return fallback;
         try
         {
             // About half a display frame will elapse before presentation.
-            return provider.At(output.GetPosition() / 2 + Player.Rate / 120, fallback);
+            return provider.At(output.GetPosition() / provider.WaveFormat.BlockAlign + Player.Rate / 120, fallback);
         }
         catch (NAudio.MmException)
         {
@@ -110,7 +112,16 @@ internal sealed class Sound : IDisposable
                     Error = e.Exception;
             };
             provider = new PlayerOutput(player);
-            wave.Init(provider);
+            try
+            {
+                wave.Init(provider);
+            }
+            catch (NAudio.MmException e)
+                when (e.Result == NAudio.MmResult.WaveBadFormat && provider.WaveFormat.Channels == 2)
+            {
+                provider = new PlayerOutput(player, true);
+                wave.Init(provider);
+            }
             wave.Play();
         }
         catch (Exception e)
@@ -146,6 +157,8 @@ internal enum SourceChannel
     Left,
     Right,
     Side,
+    Guitar,
+    Professional,
 }
 
 internal static class AudioFiles
@@ -155,6 +168,7 @@ internal static class AudioFiles
         {
             ".wav" => new WaveFileReader(path),
             ".aif" or ".aiff" => new AiffFileReader(path),
+            ".mp3" => (WaveStream?)TaggedMp3.Open(path) ?? new MediaFoundationReader(path),
             _ => new MediaFoundationReader(path),
         };
 
@@ -187,6 +201,13 @@ internal static class AudioFiles
         SourceChannel channel = SourceChannel.Mix
     )
     {
+        if (channel is SourceChannel.Guitar or SourceChannel.Professional)
+            return GuitarSeparator.Listen(
+                path,
+                progress,
+                cancel,
+                professional: channel == SourceChannel.Professional
+            );
         try
         {
             using var stream = Open(path);
@@ -194,10 +215,7 @@ internal static class AudioFiles
             var input = SelectChannel(stream.ToSampleProvider(), channel);
             if (input.WaveFormat.SampleRate != Transcriber.SampleRate)
                 input = new WdlResamplingSampleProvider(input, Transcriber.SampleRate);
-            return Transcriber.Listen(input.Read, stream.TotalTime.TotalSeconds, progress, cancel) with
-            {
-                Stereo = stereo,
-            };
+            return GuitarSeparator.Quick(input.Read, stream.TotalTime.TotalSeconds, stereo, progress, cancel);
         }
         catch (Exception e)
             when (e

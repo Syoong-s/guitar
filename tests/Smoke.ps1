@@ -21,6 +21,13 @@ try {
             if ($timer.Elapsed.TotalSeconds -gt 35) { throw "Timed out starting $phase" }
         } until ($process.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $catalog) -and $process.WaitForInputIdle(1000))
         $ready = [Math]::Round($timer.Elapsed.TotalMilliseconds)
+        $embedded = Get-ChildItem -LiteralPath $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR -Recurse -File
+        foreach ($name in 'FretStudio.dll','onnxruntime.dll','DirectML.dll') {
+            if ($name -notin $embedded.Name) { throw "Missing bundled component $name" }
+        }
+        if ($process.Modules.ModuleName -contains 'onnxruntime.dll') {
+            throw 'The separator should load only on demand'
+        }
         $data = Get-Content -Raw -Encoding utf8 -LiteralPath $catalog | ConvertFrom-Json
         if ($data.items.Count -ne 5 -or $process.MainWindowTitle -notmatch '海岸晨光') {
             throw "Unexpected portable startup. $($process.MainWindowTitle)"

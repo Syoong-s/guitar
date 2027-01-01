@@ -18,7 +18,7 @@ public sealed class Follow
         for (int pass = 1; pass <= Math.Clamp(playsPerBar, 1, 4); pass++)
             foreach (var hit in song.Bars[i].Hits)
                 if (i > first || pass > 1 || hit.Step >= step)
-                    sequence.Add((i, hit.Step, hit.Notes.Max(t => t.Pitch(song.Capo)), pass));
+                    sequence.Add((i, hit.Step, hit.Notes.Max(t => hit.AttackPitch(t, song.Capo)), pass));
         targets = sequence.ToArray();
     }
 

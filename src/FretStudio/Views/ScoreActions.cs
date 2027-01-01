@@ -140,6 +140,57 @@ internal sealed partial class MainWindow
         );
     }
 
+    void AdaptNeck(Score source)
+    {
+        Job(
+            "检查 22 品指法",
+            "正在核对换弦、延音和推弦…",
+            (cancel, _) => NeckFit.Arrange(source, cancel),
+            fit =>
+            {
+                if (fit.Copy is not { } copy)
+                {
+                    if (fit.Bar < 0)
+                        return;
+                    Confirm(
+                        "保留原谱",
+                        $"第 {fit.Bar + 1} 小节没有找到能保留全部音高和时值的 22 品指法。\n\n换弦时要让其他弦继续发声，预推方案最多推高 3 个半音。可以打开原谱检查这一小节。",
+                        "查看小节",
+                        () => Jump(fit.Bar)
+                    );
+                    return;
+                }
+                var (before, after) = source
+                    .Bars[fit.Bar]
+                    .Hits.Zip(copy.Bars[fit.Bar].Hits)
+                    .First(pair => !pair.First.Notes.SequenceEqual(pair.Second.Notes));
+                var (from, to) = before.Notes.Zip(after.Notes).First(pair => pair.First != pair.Second);
+                string example =
+                    $"第 {fit.Bar + 1} 小节，{from.String} 弦 {from.Fret} 品改为 {to.String} 弦 {to.Fret} 品。";
+                if (from.String == to.String)
+                {
+                    int cents = after.Performance!.First(v => v.String == to.String).Cents![0];
+                    example += $"先预推 {cents / 100d:0.##} 个半音再拨弦。";
+                }
+                if (fit.Moved + fit.PreBends > 1)
+                    example += $"全曲共调整 {fit.Moved + fit.PreBends} 个音。";
+                if (fit.PreBends > 0)
+                    example += $"预推的音最高需推到 {fit.PeakCents / 100d:0.##} 个半音。";
+                Confirm(
+                    "保存 22 品指法",
+                    $"{example}\n\n副本保留全部 {copy.Count:N0} 个音的音高、起止时间和力度，供单独练习。原谱和合奏设置不变。",
+                    "保存并练习",
+                    () =>
+                    {
+                        Store.Store(copy);
+                        OpenSong(copy.Id);
+                        Jump(fit.Bar, after.Step);
+                    }
+                );
+            }
+        );
+    }
+
     internal void ExportDialog(Score song)
     {
         var formats = new[]

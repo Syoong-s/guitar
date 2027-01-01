@@ -65,14 +65,14 @@ internal sealed partial class GuidedFretboard
     readonly Dictionary<(string Value, int Size, Brush Ink, bool Bold), DrawingImage> glyphs = [];
     readonly Dictionary<Hit, int[]> handCache = [];
 
-    int[] Hand(FretCue cue)
+    int[] Hand(Hit hit, int bar)
     {
-        if (!handCache.TryGetValue(cue.Hit, out var hand))
+        if (!handCache.TryGetValue(hit, out var hand))
         {
             if (handCache.Count >= 64)
                 handCache.Clear();
-            hand = PracticeGuide.Fingers(cue.Hit.Notes, score!.Bars[cue.Bar]);
-            handCache.Add(cue.Hit, hand);
+            hand = PracticeGuide.Fingers(hit.Notes, score!.Bars[bar]);
+            handCache.Add(hit, hand);
         }
         return hand;
     }
@@ -81,43 +81,123 @@ internal sealed partial class GuidedFretboard
     {
         Span<uint> occupied = stackalloc uint[7];
         occupied.Clear();
+        if (performed != null)
+        {
+            PaintPerformance(dc, occupied, performed.Timeline);
+            return;
+        }
         var visible = queue.Visible;
         int next = visible.Length > 0 && visible[0].Depth == 0 ? 1 : 0;
         double incoming = next < visible.Length ? visible[next].Progress : 0;
         foreach (var cue in visible)
         {
-            var fingers = mode == 3 && cue.Depth <= 1 ? Hand(cue) : null;
+            var fingers = mode == 3 && cue.Depth <= 1 ? Hand(cue.Hit, cue.Bar) : null;
             foreach (var tone in cue.Hit.Notes)
             {
-                uint bit = 1u << tone.Fret;
-                if ((occupied[tone.String] & bit) != 0)
-                    continue;
-                double opacity = VisibilityOf(tone.Fret);
-                if (opacity < .001)
-                    continue;
-                occupied[tone.String] |= bit;
                 bool repeats = cue.Depth == 0 && visible.Length > 1 && visible[1].Hit.Notes.AsSpan().Contains(tone);
-                if (cue.Depth > 0 && opacity >= .5)
-                    targets[targetCount++] = (tone, cue.Bar, cue.Hit.Step);
-                if (opacity < 1)
-                {
-                    dc.PushClip(frettedArea);
-                    dc.PushOpacity(opacity);
-                }
-                PaintTone(
+                PaintTarget(
                     dc,
+                    occupied,
                     tone,
                     cue.Depth,
                     repeats || cue.Depth > 1 ? incoming : cue.Progress,
                     repeats,
-                    fingers
+                    fingers,
+                    cue.Bar,
+                    cue.Hit.Step
                 );
-                if (opacity < 1)
-                {
-                    dc.Pop();
-                    dc.Pop();
-                }
             }
+        }
+    }
+
+    void PaintPerformance(DrawingContext dc, Span<uint> occupied, PerformanceMap timeline)
+    {
+        // Only the next written chord advances preview depth. The strings
+        // within it land independently and stay lit until their own stop.
+        var visible = Performed;
+        int next = 0;
+        while (next < visible.Length && visible[next].Due <= 0)
+            next++;
+        double incoming = 0;
+        if (next < visible.Length)
+        {
+            double due = visible[next].Due;
+            double window = next == 0 ? score!.Pulse : Math.Min(score!.Pulse, due - visible[next - 1].Due);
+            incoming = Math.Clamp(1 - due / window, 0, 1);
+        }
+        int depth = 0;
+        int limit = !preview
+            ? 0
+            : range switch
+            {
+                0 => 1,
+                2 => 5,
+                _ => 3,
+            };
+        for (int i = 0; i < visible.Length; i++)
+        {
+            ref readonly var cue = ref visible[i];
+            if (i >= next && (i == next || cue.Grid != visible[i - 1].Grid) && ++depth > limit)
+                break;
+            var tone = cue.Tone;
+            ref readonly var note = ref timeline.Notes[cue.Index];
+            if (depth == 0 && note.Slide && note.Cents is { } path)
+            {
+                var target = new Tone(tone.String, PlayedTone.Destination(path, tone.Fret));
+                double elapsed = timeline.Elapsed(note.Start, Position - Math.Min(0, lead));
+                PaintSlide(dc, tone, target, path, elapsed / note.Seconds);
+                occupied[tone.String] |= 1u << tone.Fret | 1u << target.Fret;
+                continue;
+            }
+            bool repeats = false;
+            if (depth == 0)
+                for (int j = next; j < visible.Length && visible[j].Grid == visible[next].Grid; j++)
+                    repeats |= visible[j].Tone == tone;
+            int[]? fingers = null;
+            if (mode == 3 && depth <= 1)
+                foreach (var hit in score!.Bars[cue.Bar].Hits)
+                    if (hit.Step == cue.Step)
+                    {
+                        fingers = Hand(hit, cue.Bar);
+                        break;
+                    }
+            double progress = depth == 0 && !repeats ? cue.Progress : incoming;
+            PaintTarget(dc, occupied, tone, depth, progress, repeats, fingers, cue.Bar, cue.Step, note.PreBend);
+        }
+    }
+
+    void PaintTarget(
+        DrawingContext dc,
+        Span<uint> occupied,
+        Tone tone,
+        int depth,
+        double progress,
+        bool repeats,
+        int[]? fingers,
+        int bar,
+        int step,
+        int preBend = 0
+    )
+    {
+        uint bit = 1u << tone.Fret;
+        if ((occupied[tone.String] & bit) != 0)
+            return;
+        double opacity = VisibilityOf(tone.Fret);
+        if (opacity < .001)
+            return;
+        occupied[tone.String] |= bit;
+        if (depth > 0 && opacity >= .5)
+            targets[targetCount++] = (tone, bar, step);
+        if (opacity < 1)
+        {
+            dc.PushClip(frettedArea);
+            dc.PushOpacity(opacity);
+        }
+        PaintTone(dc, tone, depth, progress, repeats, fingers, preBend);
+        if (opacity < 1)
+        {
+            dc.Pop();
+            dc.Pop();
         }
     }
 
@@ -185,7 +265,15 @@ internal sealed partial class GuidedFretboard
         }
     }
 
-    void PaintTone(DrawingContext dc, Tone tone, int depth, double phase, bool repeats, int[]? hand)
+    void PaintTone(
+        DrawingContext dc,
+        Tone tone,
+        int depth,
+        double phase,
+        bool repeats,
+        int[]? hand,
+        int preBend = 0
+    )
     {
         var p = Center(tone);
         int s = tone.String;
@@ -240,11 +328,26 @@ internal sealed partial class GuidedFretboard
         }
         string value = mode switch
         {
-            0 => Guitar.Names[tone.Pitch(capo) % 12],
+            0 => Guitar.Names[(tone.Pitch(capo) + preBend) % 12],
             2 => "",
             3 => hand != null && hand[s] >= 0 ? Numbers[hand[s]] : "",
             _ => Numbers[tone.Fret],
         };
+        if (preBend > 0 && tone.Fret > 0 && (edges[tone.Fret] - Middle(tone.Fret)) * Scale(p.Y) > r + 20)
+        {
+            // Keep the finger at its physical fret. The arrow states how
+            // many semitones to push before picking, even in fret mode.
+            string up = preBend switch
+            {
+                1 => "↑1",
+                2 => "↑2",
+                3 => "↑3",
+                _ => "↑4",
+            };
+            var tip = new Point(p.X + (mirror ? -1 : 1) * (r + 10), p.Y);
+            dc.DrawRoundedRectangle(Face, null, new Rect(tip.X - 8.5, tip.Y - 7.5, 17, 15), 4, 4);
+            Glyph(dc, up, 10, S.Color[s], tip);
+        }
         if (value.Length > 0 && r >= 5.25)
         {
             int size = Math.Clamp((int)Math.Round(r * (value.Length > 1 ? 1.04 : 1.33)), 8, 18);

@@ -86,8 +86,7 @@ internal sealed partial class ScoreView
                 if (k - i >= 2)
                 {
                     var points = glyphs[i..k]
-                        .SelectMany(h => h.Notes!)
-                        .Select(t => Y(t.Pitch(song.Capo)))
+                        .SelectMany(h => h.Notes!.Select(t => Y(h.Bends.Pitch(t, song.Capo))))
                         .ToArray();
                     if (points.Max() - points.Min() > 7.25 * g)
                     {
@@ -120,6 +119,8 @@ internal sealed partial class ScoreView
             }
         }
 
+        if (tab && sustains?[cell.Index] is { } lines)
+            PaintSustains(dc, cell, tt, g, lines);
         for (int j = 0; j < glyphs.Length; j++)
         {
             var h = glyphs[j];
@@ -161,7 +162,7 @@ internal sealed partial class ScoreView
             var tones = h.Notes!;
             if (staff)
             {
-                int[] pitches = tones.Select(t => t.Pitch(song.Capo)).Distinct().Order().ToArray();
+                int[] pitches = tones.Select(t => h.Bends.Pitch(t, song.Capo)).Distinct().Order().ToArray();
                 int min = Position(pitches[0]) - (high ? 7 : 0),
                     max = Position(pitches[^1]) - (high ? 7 : 0);
                 double top = Y(pitches[^1]),
@@ -211,20 +212,23 @@ internal sealed partial class ScoreView
                     if (!beamed && h.Length <= 3)
                         Symbol(dc, (h.Length == 1 ? 0xe242 : 0xe240) + (down ? 1 : 0), color, stemX, tip, g);
                 }
-                if (h.TieOut && j + 1 < glyphs.Length)
+                void Tie(double start, double end)
                 {
-                    double tx = X(glyphs[j + 1]),
-                        ty = bottom + g * .6;
+                    double ty = bottom + g * .6;
                     var curve = new StreamGeometry();
                     using (var ctx = curve.Open())
                     {
-                        ctx.BeginFigure(new(x, ty), false, false);
-                        ctx.QuadraticBezierTo(new((x + tx) / 2, ty + g), new(tx, ty), true, false);
+                        ctx.BeginFigure(new(start, ty), false, false);
+                        ctx.QuadraticBezierTo(new((start + end) / 2, ty + g), new(end, ty), true, false);
                     }
                     dc.DrawGeometry(null, new Pen(color, g * .13), curve);
                 }
+                if (h.TieIn && j == 0)
+                    Tie(cell.Bounds.Left + 1, x);
+                if (h.TieOut)
+                    Tie(x, j + 1 < glyphs.Length ? X(glyphs[j + 1]) : cell.Bounds.Right - 1);
             }
-            if (tab)
+            if (tab && !h.TieIn)
             {
                 foreach (var tone in tones)
                 {

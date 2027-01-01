@@ -1,6 +1,8 @@
 * text=auto eol=lf
 # Embedded notices must retain their original line endings across build hosts.
 third-party/*.txt -text whitespace=cr-at-eol,-blank-at-eof
+# The DirectML license includes spaces before CRLF in the upstream package.
+third-party/DirectML-LICENSE.txt whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
 *.otf binary
 *.pcm binary
 *.bin binary

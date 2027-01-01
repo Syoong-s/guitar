@@ -137,7 +137,7 @@ internal sealed partial class MainWindow : Window
             if (Store == null || ModalOpen && ModalTitle != "导入")
                 return;
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-                ImportFile(files[0]);
+                ImportFile(files[0], SourceChannel.Professional);
         };
         SizeChanged += (_, _) => Responsive();
         Closing += (_, e) =>
@@ -488,7 +488,7 @@ internal sealed partial class MainWindow : Window
         RefreshSide();
     }
 
-    internal void OpenSong(Guid id, bool touch = true)
+    internal void OpenSong(Guid id, bool touch = true, Score? partner = null)
     {
         var s = Store.Read(id);
         Pause();
@@ -498,10 +498,14 @@ internal sealed partial class MainWindow : Window
         lastReview = null;
         Song = s;
         Options = new(Item!.Speed, Prefs.Click, Prefs.CountIn);
-        Engine = new Player(Song, Options) { Volume = Prefs.Volume };
+        if (partner == null && Item.PlayTogether)
+            partner = Store.Partner(Song);
+        Engine = new Player(Song, Options, partner) { Volume = Prefs.Volume };
         Engine.Seek(Item.ResumeBar * Song.BarSize);
         Title = $"{s.Title} · 弦页";
         Navigate(View.Practice);
+        if (Item.PlayTogether && partner == null)
+            Notify("另一声部不可用或节拍已改变，已打开单谱");
         if (touch)
             Store.Flush();
     }

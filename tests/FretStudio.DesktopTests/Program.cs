@@ -36,14 +36,57 @@ internal static partial class Program
         {
             destination = Path.GetFullPath(args.Length > 0 ? args[0] : "artifacts/screens");
             Directory.CreateDirectory(destination);
+            if (args is [_, "runtime"])
+            {
+                using var runtime = WindowsRuntime.Resolve(false);
+                Console.WriteLine(runtime != null ? "VCLibs framework resolved" : "VCLibs framework not installed");
+                return 0;
+            }
+            if (args is [_, "verify-source", var recordingPath, ..] && args.Length > 3)
+            {
+                VerifySource(Path.GetFullPath(recordingPath), args[3..]);
+                return 0;
+            }
+            if (args is [_, "playback-clock"])
+            {
+                CheckPlaybackClock();
+                return 0;
+            }
+            if (args is [_, "verify-collection", var collection, ..] && args.Length is 3 or 5)
+            {
+                VerifyCollection(
+                    Path.GetFullPath(collection),
+                    args.Length == 3 ? 0 : int.Parse(args[3]),
+                    args.Length == 3 ? 1 : int.Parse(args[4])
+                );
+                return 0;
+            }
+            if (args is [_, "verify-playback", var scorePath, ..] && args.Length <= 4)
+            {
+                VerifyPlayback(Path.GetFullPath(scorePath), args.Length == 4 ? Path.GetFullPath(args[3]) : null);
+                return 0;
+            }
+            if (args is [_, "compare", var path, ..])
+            {
+                CompareRecording(
+                    Path.GetFullPath(path),
+                    args.Skip(3).Contains("cpu"),
+                    args.Skip(3).Contains("audio"),
+                    args.Skip(3).Contains("scores"),
+                    args.Skip(3).Contains("render"),
+                    args.Skip(3).FirstOrDefault(x => x is "quick" or "standard" or "professional")
+                );
+                return 0;
+            }
             var app = new App();
             app.InitializeComponent();
             Theme.Apply(false);
-            // Only the explicit standalone "present" run connects the
-            // production playback clock. No input scenarios can run there.
+            // Explicit output-only runs need the Windows playback clock.
+            // Stay offscreen and muted, and never enable microphone tests.
             bool presentation = args is [_, "present"];
-            w = new MainWindow(Path.Combine(sandbox, "library"), !presentation);
-            if (presentation)
+            bool output = presentation || args is [_, "parts-ui" or "bundle-ui", _, "device"];
+            w = new MainWindow(Path.Combine(sandbox, "library"), !output);
+            if (output)
             {
                 w.WindowStartupLocation = WindowStartupLocation.Manual;
                 w.Left = -28000;
@@ -59,6 +102,16 @@ internal static partial class Program
             Pump();
             var flags = args.Skip(1).ToHashSet();
             bool all = flags.Count == 0;
+            if (args is [_, "guitar-fallback" or "guitar-runtime-fallback", var backing])
+                GuitarFallback(Path.GetFullPath(backing), flags.Contains("guitar-runtime-fallback"));
+            if (args is [_, "guitar-ui", var music, ..])
+                GuitarImport(Path.GetFullPath(music), flags.Contains("device"));
+            if (args is [_, "parts-ui", var duet, ..])
+                GuitarParts(Path.GetFullPath(duet), flags.Contains("device"));
+            if (args is [_, "fit-ui", var highScore])
+                ShortNeck(Path.GetFullPath(highScore));
+            if (args is [_, "bundle-ui", var bundle, ..])
+                ImportedPair(Path.GetFullPath(bundle));
             if (all || flags.Contains("home"))
             {
                 Capture("practice", 1320, 900);
@@ -315,6 +368,10 @@ internal static partial class Program
             if (Sheet().Child is Grid body)
             {
                 var scroll = body.Children.OfType<ScrollViewer>().Single();
+                if (name == "separated" && scroll.ScrollableHeight > 1)
+                    errors.Add(
+                        $"Comparison buttons need scrolling at {width}x{height} ({scroll.ScrollableHeight:F1}px)"
+                    );
                 if (scroll.ScrollableHeight > 1)
                 {
                     // Bring the last content row into view while the title and
@@ -339,6 +396,27 @@ internal static partial class Program
         var tracks = versions.Select(c => new TrackChoice(c.Label, c.Score, c.Description)).ToList();
         Shot("import", w.ImportDialog, true);
         Shot("audio", () => w.CandidatesDialog("", fixture, versions));
+        Shot("separated", () =>
+        {
+            double[] times = Enumerable.Range(0, 70).Select(i => i * 60.0 / 88 + .04 * Math.Sin(i * .5)).ToArray();
+            var analysis = fixture with
+            {
+                Separation = new GuitarReview(new(), true, [], new BeatTrack(times), true, 374, 68),
+            };
+            var options = analysis.Arrange("晴天的吉他", 88, 4, 4);
+            foreach (var option in options)
+                option.Score.Bars[2].Note = "待核对";
+            w.CandidatesDialog("demo.wav", analysis, options, SourceChannel.Professional);
+            CheckRecordingSeek();
+            Click("下一处待核对");
+            Click("固定速度");
+        });
+        Shot("original-fallback", () =>
+        {
+            var direct = fixture with { Separation = new GuitarReview(null, false, [], null, true, 5, 2, true) };
+            w.CandidatesDialog("demo.wav", direct, direct.Arrange("独奏录音", 88, 4, 4), SourceChannel.Guitar);
+            Click("过载");
+        });
         Shot("channels", () =>
         {
             w.CandidatesDialog("", fixture, versions);

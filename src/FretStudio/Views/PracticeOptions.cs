@@ -5,6 +5,35 @@ namespace FretStudio;
 
 internal sealed partial class MainWindow
 {
+    const int MatchedSound = 3;
+
+    static int SelectedSound(Score score) => score.MatchTone && score.HasTone ? MatchedSound : (int)score.Sound;
+
+    static void ChooseSound(Score score, int index)
+    {
+        score.MatchTone = index == MatchedSound && score.HasTone;
+        score.Sound = index == MatchedSound ? GuitarSound.Clean : (GuitarSound)index;
+    }
+
+    static Segments SoundOptions(Score score, bool compact = false)
+    {
+        string[] labels = compact ? ["清音", "过载", "尼龙"] : ["电吉他清音", "电吉他过载", "尼龙弦"];
+        bool matched = score.HasTone;
+        if (matched)
+            labels = [.. labels, compact ? "拟合" : "拟合音色"];
+        var segments = new Segments(
+            labels,
+            SelectedSound(score),
+            compact ? 12 : 13,
+            padding: compact && matched ? 6 : 10
+        );
+        segments.ToolTip = matched
+            ? "拟合音色用录音中每个音的泛音和力度演奏曲谱。切到清音可单独检查音高和节奏。音色随曲谱保存。"
+            : "示范音色随这份曲谱保存。清音和过载使用电吉他单音采样。";
+        AutomationProperties.SetName(segments, "示范音色");
+        return segments;
+    }
+
     internal void SpeedDialog()
     {
         if (Song == null)
@@ -51,17 +80,51 @@ internal sealed partial class MainWindow
         var count = Switch("预备拍", Prefs.CountIn);
         var click = Switch("节拍器", Prefs.Click);
         var mute = Switch("仅节拍", Options.MuteGuitar);
+        var sound = SoundOptions(Song);
         var body = V(
             Between(display, info),
             slider.Space(t: 10, b: 7),
             presets,
             Line(),
+            Option("示范音色", "随曲谱保存。", sound),
             Option("节拍器", "第一拍使用较高的提示音。", click),
             Option("预备一小节", "开始播放前先数拍。", count),
             Option("静音练习", "关闭示范琴声，保留指板和节拍提示。", mute)
         );
+        CheckBox? together = null;
+        if (Song.CompanionId is Guid other && Store.Data.Items.Any(i => i.Id == other))
+        {
+            together = Switch("双谱合奏", Engine?.Paired == true);
+            together.Name = "PlayTogether";
+            body.Children.Add(Option("双谱合奏", "另一声部同步伴奏。此选择随当前谱保存。", together));
+        }
         Modal("速度与节拍", body, 506, Decisions("应用", () =>
             {
+                Player? replacement = null;
+                if (Engine != null && Engine.Paired != (together?.IsChecked == true))
+                {
+                    Score? partner = null;
+                    if (together?.IsChecked == true)
+                        partner = Store.Partner(Song)
+                            ?? throw new System.IO.InvalidDataException(
+                                "另一声部不可用或节拍已改变，请重新保存双谱。"
+                            );
+                    replacement = new Player(Song, Options, partner) { Volume = Engine.Volume };
+                    replacement.Seek(Engine.State.Step);
+                }
+                if (sound.Index != SelectedSound(Song))
+                {
+                    var changed = Song with { };
+                    ChooseSound(changed, sound.Index);
+                    Instrument.Prepare(changed.Sound);
+                    Store.Store(changed);
+                    Song.Sound = changed.Sound;
+                    Song.MatchTone = changed.MatchTone;
+                }
+                if (replacement != null)
+                    Engine = replacement;
+                if (together != null && Item != null)
+                    Item.PlayTogether = together.IsChecked == true;
                 Prefs.CountIn = count.IsChecked == true;
                 Prefs.Click = click.IsChecked == true;
                 Options = Options with

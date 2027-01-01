@@ -206,7 +206,7 @@ internal sealed partial class MainWindow
             {
                 (
                     "从音乐开始",
-                    "用左侧导入或把本地文件拖入窗口。先比较各版的旋律和伴奏，必要时调整拍号和 BPM。完整混音中的人声和鼓点会影响结果。"
+                    "拖入歌曲默认用专业识谱。常规混音可选标准，独奏可选快速。点谱面切换原音、吉他和曲谱试听，点「待核对」检查难辨的起音。在「速度与节拍」中可切换电吉他清音、过载和尼龙弦。"
                 ),
                 (
                     "读谱与定位",
@@ -248,17 +248,16 @@ internal sealed partial class MainWindow
 
     internal void AboutDialog()
     {
+        var asm = typeof(App).Assembly;
+        string version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion.Split('+')[0]
+            ?? asm.GetName().Version!.ToString(3);
         var body = V(
             H(
                 Cover(-1, 48),
                 V(
                         Txt("弦页  Fret Studio", 18, "Text", true),
-                        Txt(
-                                $"版本 {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows 11",
-                                12,
-                                "Muted"
-                            )
-                            .Space(t: 2)
+                        Txt($"版本 {version}  ·  Windows 11", 12, "Muted").Space(t: 2)
                     )
                     .Space(13)
             ),
@@ -269,7 +268,6 @@ internal sealed partial class MainWindow
             Line(),
             Txt("软件许可与第三方组件", 14, "Text", true).Space(t: 14, b: 5)
         );
-        var asm = typeof(MainWindow).Assembly;
         foreach (
             var id in asm.GetManifestResourceNames()
                 .Where(k => k.StartsWith("Licenses."))

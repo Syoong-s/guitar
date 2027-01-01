@@ -23,7 +23,8 @@ internal sealed partial class MainWindow
         Action? cancel = null,
         Action? onClose = null,
         bool closable = true,
-        Control? focus = null
+        Control? focus = null,
+        Action<bool>? onCompactChanged = null
     )
     {
         if (ModalOpen)
@@ -31,18 +32,15 @@ internal sealed partial class MainWindow
         Pause();
         restoreFocus = Keyboard.FocusedElement;
         dialogCanceled = cancel;
-        dialogClosed = onClose;
         dialogCanExit = closable;
         ModalTitle = title;
         frame.IsEnabled = false;
         DismissNotice();
         overlay.Children.Clear();
-        bool compact = LayoutHeight is > 0 and < 640;
         var body = Rows(0, -1, 0, 0);
         var close = IBtn("x", "关闭弹窗  Esc", CancelModal, 19);
         close.VisibleIf(closable);
-        var heading = Between(Txt(title, 19, "Text", true), close)
-            .Space(23, compact ? 9 : 17, 15, compact ? 6 : 12);
+        var heading = Between(Txt(title, 19, "Text", true), close);
         body.Put(heading);
         var viewport = Scroll(content);
         viewport.Padding = new Thickness(23, 2, 23, 5);
@@ -51,14 +49,8 @@ internal sealed partial class MainWindow
         inlineError.MaxHeight = 85;
         inlineError.TextTrimming = TextTrimming.CharacterEllipsis;
         body.Put(inlineError.VisibleIf(false), 0, 2);
-        if (footer != null)
-            body.Put(
-                new Border { Child = footer, Padding = new Thickness(23, compact ? 8 : 14, 23, compact ? 12 : 20) },
-                0,
-                3
-            );
-        else
-            body.Put(new Border { Height = 16 }, 0, 3);
+        var bottom = footer != null ? new Border { Child = footer } : new Border { Height = 16 };
+        body.Put(bottom, 0, 3);
         var container = Box(body, "Paper", 16, 0, "Border");
         container.Effect = new DropShadowEffect
         {
@@ -72,7 +64,29 @@ internal sealed partial class MainWindow
         container.MaxWidth = width;
         container.HorizontalAlignment = HorizontalAlignment.Stretch;
         container.VerticalAlignment = VerticalAlignment.Center;
-        container.Margin = new Thickness(24, compact ? 16 : 24, 24, compact ? 16 : 24);
+        // Watch the available space, not the sheet's measured height. Its
+        // content can change size without a resize (e.g. validation errors).
+        bool? compact = null;
+        void Fit(double height)
+        {
+            bool small = height is > 0 and < 650;
+            if (small == compact)
+                return;
+            compact = small;
+            heading.Space(23, small ? 9 : 17, 15, small ? 6 : 12);
+            if (footer != null)
+                bottom.Padding = new Thickness(23, small ? 8 : 14, 23, small ? 12 : 20);
+            container.Margin = new Thickness(24, small ? 16 : 24, 24, small ? 16 : 24);
+            onCompactChanged?.Invoke(small);
+        }
+        void Resize(object sender, SizeChangedEventArgs args) => Fit(args.NewSize.Height);
+        Fit(LayoutHeight);
+        overlay.SizeChanged += Resize;
+        dialogClosed = () =>
+        {
+            overlay.SizeChanged -= Resize;
+            onClose?.Invoke();
+        };
         AutomationProperties.SetName(container, title);
         WindowChromeHit(overlay);
         overlay.Put(container);
@@ -368,6 +382,22 @@ internal sealed partial class MainWindow
         if (progressBar?.Parent is not FrameworkElement track || progressText == null)
             return;
         progressBar.Width = track.ActualWidth * value / 100.0;
-        progressText.Text = value == 100 ? "正在编排指法…" : $"已完成 {value}%";
+        string stage =
+            ModalTitle == "正在深度识谱"
+                ? value switch
+                {
+                    < 55 => "分离吉他和伴奏",
+                    < 65 => "对照左右声道与原音",
+                    < 80 => "检测各弦起音",
+                    < 84 => "核对拨弦与延音",
+                    < 92 => "分析演奏声部",
+                    < 94 => "跟踪推弦与揉弦",
+                    < 95 => "核对持续发声的弦",
+                    < 99 => "复核各弦拨弦和延音",
+                    < 100 => "合并延音，校准节拍",
+                    _ => "正在编排指法",
+                }
+                : "已完成";
+        progressText.Text = value == 100 ? "正在编排指法…" : $"{stage}   {value}%";
     }
 }

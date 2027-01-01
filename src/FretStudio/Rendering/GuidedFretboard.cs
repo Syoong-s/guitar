@@ -7,6 +7,11 @@ namespace FretStudio.Rendering;
 /// Open strings, the legend and the beat cursor stay in screen space.</summary>
 internal sealed partial class GuidedFretboard : FrameworkElement
 {
+    PerformanceWindow? performed;
+    readonly PlayedFret[] positions = new PlayedFret[6 * FretCues.Capacity];
+    int count;
+    internal ReadOnlySpan<PlayedFret> Performed => positions.AsSpan(0, count);
+
     readonly FretCues queue = new();
     readonly (Tone Tone, int Bar, int Step)[] targets = new (Tone, int, int)[6 * FretCues.Capacity];
     readonly double[] edges = new double[25];
@@ -118,10 +123,13 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         Tone? auditionTone,
         bool smartView = true,
         double? audioTime = null,
-        bool playing = false
+        bool playing = false,
+        PerformanceWindow? timing = null
     )
     {
-        bool different = !ReferenceEquals(score, song);
+        bool different = !ReferenceEquals(score, song) || timing != null && !ReferenceEquals(performed, timing);
+        if (different)
+            performed = timing ?? PerformanceWindow.Create(song);
         bool geometry = different || mirror != lefty || style != effect || capo != song.Capo || preview != showNext;
         bool passage =
             different
@@ -136,7 +144,7 @@ internal sealed partial class GuidedFretboard : FrameworkElement
                 ReadHand(song, settings);
             // Narrow passages already fit the fixed board. Keep their
             // exact layout and skip the motion plan altogether.
-            motion = smart && high - low + 1 > 9 ? new FretMotion(song, settings) : null;
+            motion = smart && high - low + 1 > 9 ? new FretMotion(song, settings, performed?.Timeline) : null;
         }
         else if (motion != null)
             motion = motion.AtTempo(song, settings, Position, pass, playing);
@@ -175,6 +183,21 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         style = effect;
         audition = auditionTone;
         queue.Update(song, settings, at, pass, preRoll, lookAhead, showNext);
+        count = 0;
+        if (performed != null)
+        {
+            double horizon = !showNext
+                ? 0
+                : (
+                    lookAhead switch
+                    {
+                        0 => 8,
+                        2 => 24,
+                        _ => 16,
+                    }
+                ) + Math.Max(0, preRoll);
+            count = performed.Fill(positions, settings, at, barPass, preRoll, horizon);
+        }
         InvalidateVisual();
     }
 
@@ -190,8 +213,17 @@ internal sealed partial class GuidedFretboard : FrameworkElement
             {
                 if (t.Fret == 0)
                     continue;
-                low = Math.Min(low, t.Fret);
-                high = Math.Max(high, t.Fret);
+                if (hit.SlideOn(t.String) is { } motion)
+                {
+                    var (from, to) = motion.SlideRange(t.Fret);
+                    low = Math.Min(low, from);
+                    high = Math.Max(high, to);
+                }
+                else
+                {
+                    low = Math.Min(low, t.Fret);
+                    high = Math.Max(high, t.Fret);
+                }
             }
     }
 
