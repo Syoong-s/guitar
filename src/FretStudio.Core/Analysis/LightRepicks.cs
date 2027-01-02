@@ -106,7 +106,23 @@ internal sealed partial class StringReview
                 continue;
             double time = n.Time + period;
             if (!detail.Interrupted(p, time))
-                continue;
+            {
+                // A faint upstroke can leave the strongest partial in
+                // phase. Require an abrupt reduction in level, a measured
+                // interruption on other partials and two role votes.
+                if (
+                    stage < .70f
+                    || support < .60f
+                    || heard < 2.1f
+                    || now > .48f * before
+                    || before < 1.4f * signal.Reference
+                    || evidence.Stage.Peak(t, p, PartHead.Rhythm) > .26f
+                )
+                    continue;
+                var stroke = MeasureAttack(t, p);
+                if (stroke.Odd < .16f || stroke.Broken < .13f || stroke.Body < .56f)
+                    continue;
+            }
             var picked = new Detection(time, period, p, .63 + .22 * Math.Max(attack, stage))
             {
                 Repeated = true,
@@ -117,6 +133,68 @@ internal sealed partial class StringReview
             picked = Align(picked);
             notes[i] = n with { Duration = Math.Min(n.Duration, picked.Time - n.Time), Cents = null };
             notes.Add(picked);
+        }
+        if (notes.Count != count)
+            notes.Sort((a, b) => a.Time.CompareTo(b.Time));
+    }
+
+    // A quieter pickup at the end of a rest can peak slightly later
+    // than the accompanying strum. Search from the separated transient,
+    // not the loudest instant in the mix. Never interrupt another note.
+    internal void LeadPickups(List<Detection> notes, PartEvidence evidence, NotePath path, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (
+            evidence.Support is not { } votes
+            || evidence.Isolated is not { } isolated
+            || evidence.Recovery is not { } recovery
+        )
+            return;
+        int count = notes.Count,
+            until = 0;
+        for (int i = 1; i < count; i++)
+        {
+            if ((i & 127) == 0)
+                cancel.ThrowIfCancellationRequested();
+            until = Math.Max(until, Start(notes[i - 1]) + Steps(notes[i - 1]));
+            int end = Start(notes[i]);
+            if (end - until < 13)
+                continue;
+            Detection? best = null;
+            for (int t = Math.Max(until + 4, end - 25); t <= end - 6; t++)
+            for (int p = Math.Max(40, notes[i].Pitch - 10); p <= Math.Min(88, notes[i].Pitch + 10); p++)
+            {
+                float pick = field.Read(t, p, PitchField.Attack);
+                if (
+                    pick < .42f
+                    || pick < field.Peak(t, p, PitchField.Attack)
+                    || isolated.Peak(t, p, PartHead.Attack) < .4f
+                    || recovery.Peak(t, p, -3, 2) < .57f
+                    || evidence.Stage.Peak(t, p, PartHead.Lead, -3, 2) < .60f
+                    || evidence.Stage.Peak(t, p, PartHead.Rhythm, -4, 3) > .28f
+                    || votes.Likelihood(t, p, GuitarPart.Lead, 2) < .65f
+                    || votes.Likelihood(t, p, GuitarPart.Rhythm, 2) > .19f
+                )
+                    continue;
+                var stroke = MeasureAttack(t, p);
+                if (
+                    stroke.Power < .045f
+                    || stroke.Body < .34f
+                    || stroke.Odd < .12f
+                    || stroke.Rise < .20f && stroke.Broken < .45f
+                )
+                    continue;
+                float score = (pick + votes.Likelihood(t, p, GuitarPart.Lead, 2)) * .5f;
+                if (
+                    Recover(t, p, recovery, score, path) is not { } attack
+                    || Start(attack) + Steps(attack) > end + 2
+                    || best.HasValue && attack.Strength <= best.Value.Strength
+                )
+                    continue;
+                best = attack with { Velocity = (int)Math.Clamp(stroke.Power * 85, 22, 84), Foreground = true };
+            }
+            if (best.HasValue)
+                notes.Add(Align(best.Value));
         }
         if (notes.Count != count)
             notes.Sort((a, b) => a.Time.CompareTo(b.Time));

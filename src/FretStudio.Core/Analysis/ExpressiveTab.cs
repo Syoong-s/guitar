@@ -4,6 +4,34 @@ namespace FretStudio.Analysis;
 
 internal static class ExpressiveTab
 {
+    // The lowest open E has no fretted equivalent. A weak overtone of
+    // the next chord can pull it part-way to a neighbouring semitone.
+    // Keep the measured tuning before the interference, not a bend that
+    // would require pressing a fret behind the nut. Preserve legato and
+    // any common bridge movement. Never edit shared model predictions.
+    static short[]? OpenTuning(Detection note)
+    {
+        var curve = note.Cents;
+        if (
+            curve == null
+            || note.TremoloBar
+            || note.Slide
+            || !StringGesture.NeedsFinger(curve, note.Duration)
+            || StringGesture.LegatoStep(curve, note.Duration) != 0
+            || PlayedTone.Wide(curve)
+        )
+            return curve;
+        short[] tuning = new short[curve.Length];
+        short stable = 0;
+        for (int i = 0; i < curve.Length; i++)
+        {
+            if (Math.Abs((int)curve[i]) < 40)
+                stable = curve[i];
+            tuning[i] = stable;
+        }
+        return tuning;
+    }
+
     // Keep a single attack on the written grid. A note's sounding length
     // can exceed the next grid hit without adding another pluck or TAB digit.
     internal static void Attach(
@@ -54,6 +82,7 @@ internal static class ExpressiveTab
                         b++;
                     double stop = b * size + (end - seconds[b]) * size / (seconds[b + 1] - seconds[b]);
                     double length = Math.Clamp(stop - (bar * size + h.Step + delay), .1, 128);
+                    var curve = playable && tone.Fret == 0 ? OpenTuning(d) : d.Cents;
                     notes[i] = new PlayedTone(
                         tone.String,
                         Math.Round(delay, 4),
@@ -66,7 +95,8 @@ internal static class ExpressiveTab
                         Harmonics = d.Harmonics,
                         Pan = d.Pan,
                         Spread = d.Spread,
-                    }.WithCurve(d.Cents, d.Slide || playable && StringSlide.ShiftOnString(tone, d.Cents));
+                        TremoloBar = d.TremoloBar,
+                    }.WithCurve(curve, d.Slide || playable && StringSlide.ShiftOnString(tone, curve));
                     ends[tone.String] = bar * size + h.Step + delay + length;
                 }
                 hits[j] = h with { Performance = notes };

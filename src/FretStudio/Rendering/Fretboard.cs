@@ -22,6 +22,9 @@ internal sealed class Fretboard : FrameworkElement
         upcoming = [];
     int[] fingers = [];
     PreBends bends;
+    readonly GestureDrawing.Labels techniques = new();
+    readonly StringGesture?[] actions = new StringGesture?[7];
+    readonly int[] displacement = new int[7];
     DrawingGroup? background;
     Tone? hover;
     int shift,
@@ -109,6 +112,31 @@ internal sealed class Fretboard : FrameworkElement
         InvalidateVisual();
     }
 
+    // The grip itself is unchanged between attacks. Only invalidate
+    // this view while the recorded curve actually moves, including on seek.
+    internal void Expression(PerformanceWindow? performance, double position)
+    {
+        bool redraw = false,
+            fit = false;
+        for (int line = 1; line <= 6; line++)
+        {
+            var action = performance?.Guide(line);
+            if (actions[line] != action)
+            {
+                fit |= actions[line]?.ChangesFret == true || action?.ChangesFret == true;
+                actions[line] = action;
+                redraw = true;
+            }
+            int cents = action == null ? 0 : (int)Math.Round(performance!.Displacement(line, position));
+            redraw |= displacement[line] != cents;
+            displacement[line] = cents;
+        }
+        if (fit)
+            Adjust();
+        if (redraw)
+            InvalidateVisual();
+    }
+
     void Adjust()
     {
         int old = shift,
@@ -123,7 +151,15 @@ internal sealed class Fretboard : FrameworkElement
             max = Math.Max(max, t.Fret);
         }
         foreach (var t in held)
+        {
             Include(t);
+            if (actions[t.String] is { ChangesFret: true } action)
+            {
+                Include(new Tone(t.String, action.Target));
+                if (action.Route?.Across is int other)
+                    Include(new Tone(t.String, other));
+            }
+        }
         foreach (var t in upcoming)
             Include(t);
         int typical =
@@ -199,15 +235,47 @@ internal sealed class Fretboard : FrameworkElement
             double r = Math.Clamp(StringGap * .45, 6.5, 16);
             if (t.Fret > 0)
                 r = Math.Min(r, Usable / visible * .55 + 2.6);
+            var action = actions[t.String];
+            int cents = displacement[t.String];
+            if (action is { ChangesFret: true })
+            {
+                var target = Center(new(t.String, action.Target));
+                if (action.Route?.Across is int opposite)
+                {
+                    var other = Center(new(t.String, opposite));
+                    dc.DrawLine(S.Outlines[t.String], p, other);
+                    dc.DrawEllipse(S.Ink, NextRim[t.String], other, r * .72, r * .72);
+                }
+                if (!action.Legato)
+                    dc.DrawLine(S.Outlines[t.String], p, target);
+                else
+                    dc.DrawEllipse(S.Ink, NextRim[t.String], p, r * .72, r * .72);
+                dc.DrawEllipse(S.Ink, NextRim[t.String], target, r * .72, r * .72);
+                double fret = Math.Clamp(t.Fret + action.Travel(cents), 0, 24 - capo);
+                double a = CenterX((int)fret),
+                    b = CenterX((int)Math.Ceiling(fret));
+                p = new Point(a + (b - a) * (fret - (int)fret), p.Y);
+            }
+            else if (action != null)
+            {
+                p = GestureDrawing.Deflect(dc, p, t.String, cents, StringGap, r);
+                r *= .9;
+            }
             dc.DrawEllipse(S.Faint[t.String], null, p, r * 1.56, r * 1.56);
             dc.DrawEllipse(Shade, null, new(p.X, p.Y + 1.5), r + 1.4, r + 1.4);
             dc.DrawEllipse(S.Color[t.String], null, p, r, r);
+            if (action != null)
+                techniques.Draw(dc, p, t.String, action.Mark, r, StringGap, ActualWidth, lefty, dpi);
+            int offset = (int)Math.Round(action?.Travel(cents) ?? 0);
             string value = mode switch
             {
-                0 => Guitar.Name(bends.Pitch(t, capo), false),
+                0 => Guitar.Name(
+                    action?.ChangesFret == true ? t.Pitch(capo) + offset : bends.Pitch(t, capo),
+                    false
+                ),
                 2 => "",
                 3 => fingers.Length > t.String && fingers[t.String] >= 0 ? fingers[t.String].ToString() : "",
-                _ => t.Fret.ToString(),
+                _ => (t.Fret + (action?.ChangesFret == true ? offset : 0)).ToString(),
             };
             if (value != "")
                 Label(

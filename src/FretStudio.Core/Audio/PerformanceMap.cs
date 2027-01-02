@@ -23,7 +23,8 @@ internal sealed class PerformanceMap
         sbyte Pan = 0,
         byte Spread = 0,
         bool Alternate = false,
-        byte SampleShift = 0
+        byte SampleShift = 0,
+        bool TremoloBar = false
     )
     {
         internal int PreBend => Slide ? 0 : PlayedTone.PreBend(Cents);
@@ -32,6 +33,9 @@ internal sealed class PerformanceMap
     readonly int size;
     readonly double[] barTimes;
     internal readonly Note[] Notes;
+    readonly int capo;
+    StringGesture?[]? guides;
+    internal StringGesture?[] Guides => guides ??= StringGesture.Build(Notes, capo);
 
     internal static PerformanceMap? Build(Score score, Score? partner = null, bool forPlayback = false)
     {
@@ -47,6 +51,7 @@ internal sealed class PerformanceMap
     PerformanceMap(Score score, Score? partner, bool forPlayback)
     {
         size = score.BarSize;
+        capo = score.Capo;
         barTimes = new double[score.Bars.Count + 1];
         List<Note> list = [];
         for (int bar = 0; bar < score.Bars.Count; bar++)
@@ -95,7 +100,8 @@ internal sealed class PerformanceMap
                             n?.Pan ?? 0,
                             n?.Spread ?? 0,
                             (alternate & (1 << pick)) != 0,
-                            n?.SampleShift ?? 0
+                            n?.SampleShift ?? 0,
+                            n?.TremoloBar == true
                         )
                     );
                     alternate ^= 1 << pick;

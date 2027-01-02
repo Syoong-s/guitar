@@ -36,6 +36,11 @@ internal static partial class Program
         {
             destination = Path.GetFullPath(args.Length > 0 ? args[0] : "artifacts/screens");
             Directory.CreateDirectory(destination);
+            if (args is [_, "gpu-check"])
+            {
+                GpuInferenceTest.Verify();
+                return 0;
+            }
             if (args is [_, "runtime"])
             {
                 using var runtime = WindowsRuntime.Resolve(false);
@@ -74,7 +79,7 @@ internal static partial class Program
                     args.Skip(3).Contains("audio"),
                     args.Skip(3).Contains("scores"),
                     args.Skip(3).Contains("render"),
-                    args.Skip(3).FirstOrDefault(x => x is "quick" or "standard" or "professional")
+                    args.Skip(3).FirstOrDefault(x => x is "quick" or "standard" or "professional" or "channels")
                 );
                 return 0;
             }

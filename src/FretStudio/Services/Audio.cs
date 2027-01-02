@@ -212,10 +212,21 @@ internal static class AudioFiles
         {
             using var stream = Open(path);
             bool stereo = stream.WaveFormat.Channels == 2;
-            var input = SelectChannel(stream.ToSampleProvider(), channel);
+            var view = stereo
+                ? channel switch
+                {
+                    SourceChannel.Left => PitchView.Left,
+                    SourceChannel.Right => PitchView.Right,
+                    SourceChannel.Side => PitchView.Side,
+                    _ => PitchView.Original,
+                }
+                : PitchView.Original;
+            var input = stream.ToSampleProvider();
+            if (view == PitchView.Original)
+                input = SelectChannel(input, channel);
             if (input.WaveFormat.SampleRate != Transcriber.SampleRate)
                 input = new WdlResamplingSampleProvider(input, Transcriber.SampleRate);
-            return GuitarSeparator.Quick(input.Read, stream.TotalTime.TotalSeconds, stereo, progress, cancel);
+            return GuitarSeparator.Quick(input.Read, stream.TotalTime.TotalSeconds, stereo, progress, cancel, view);
         }
         catch (Exception e)
             when (e

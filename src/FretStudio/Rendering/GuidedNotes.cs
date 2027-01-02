@@ -64,6 +64,7 @@ internal sealed partial class GuidedFretboard
 
     readonly Dictionary<(string Value, int Size, Brush Ink, bool Bold), DrawingImage> glyphs = [];
     readonly Dictionary<Hit, int[]> handCache = [];
+    readonly GestureDrawing.Labels techniques = new();
 
     int[] Hand(Hit hit, int bar)
     {
@@ -110,6 +111,16 @@ internal sealed partial class GuidedFretboard
         }
     }
 
+    int PreviewDepth =>
+        !preview
+            ? 0
+            : range switch
+            {
+                0 => 1,
+                2 => 5,
+                _ => 3,
+            };
+
     void PaintPerformance(DrawingContext dc, Span<uint> occupied, PerformanceMap timeline)
     {
         // Only the next written chord advances preview depth. The strings
@@ -126,14 +137,7 @@ internal sealed partial class GuidedFretboard
             incoming = Math.Clamp(1 - due / window, 0, 1);
         }
         int depth = 0;
-        int limit = !preview
-            ? 0
-            : range switch
-            {
-                0 => 1,
-                2 => 5,
-                _ => 3,
-            };
+        int limit = PreviewDepth;
         for (int i = 0; i < visible.Length; i++)
         {
             ref readonly var cue = ref visible[i];
@@ -141,12 +145,21 @@ internal sealed partial class GuidedFretboard
                 break;
             var tone = cue.Tone;
             ref readonly var note = ref timeline.Notes[cue.Index];
-            if (depth == 0 && note.Slide && note.Cents is { } path)
+            var action = timeline.Guides[cue.Index];
+            double fraction =
+                action != null && depth == 0 && note.Seconds > 0
+                    ? timeline.Elapsed(note.Start, Position - Math.Min(0, lead)) / note.Seconds
+                    : 0;
+            if (depth == 0 && action is { ChangesFret: true } && note.Cents is { } path)
             {
-                var target = new Tone(tone.String, PlayedTone.Destination(path, tone.Fret));
-                double elapsed = timeline.Elapsed(note.Start, Position - Math.Min(0, lead));
-                PaintSlide(dc, tone, target, path, elapsed / note.Seconds);
+                var target = new Tone(tone.String, action.Target);
+                PaintSlide(dc, tone, target, action, path, fraction);
+                var point = Center(target);
+                bool left = point.X < Center(tone).X;
+                PaintMark(dc, point, tone.String, action.Mark, radius, left, true);
                 occupied[tone.String] |= 1u << tone.Fret | 1u << target.Fret;
+                if (action.Route?.Across is int other)
+                    occupied[tone.String] |= 1u << other;
                 continue;
             }
             bool repeats = false;
@@ -162,8 +175,62 @@ internal sealed partial class GuidedFretboard
                         break;
                     }
             double progress = depth == 0 && !repeats ? cue.Progress : incoming;
-            PaintTarget(dc, occupied, tone, depth, progress, repeats, fingers, cue.Bar, cue.Step, note.PreBend);
+            double cents = action == null ? 0 : StringGesture.Sample(note.Cents, fraction);
+            PaintTarget(
+                dc,
+                occupied,
+                tone,
+                depth,
+                progress,
+                repeats,
+                fingers,
+                cue.Bar,
+                cue.Step,
+                note.PreBend,
+                action,
+                cents
+            );
         }
+    }
+
+    // Keep the entire slide clear, including the part already travelled.
+    // A badge should stay still during a move and never cover a future dot.
+    void PaintMark(DrawingContext dc, Point p, int line, string mark, double r, bool left, bool active)
+    {
+        Span<(double Left, double Right)> reserved = stackalloc (double, double)[6 * FretCues.Capacity + 1];
+        reserved[0] = mirror ? (ActualWidth - gutter, ActualWidth) : (0, gutter);
+        int used = 1,
+            depth = 0,
+            limit = PreviewDepth;
+        double grid = double.NaN;
+        foreach (ref readonly var cue in Performed)
+        {
+            if (cue.Due > 0 && cue.Grid != grid)
+            {
+                if (++depth > limit)
+                    break;
+                grid = cue.Grid;
+            }
+            if (cue.Tone.String != line)
+                continue;
+            var gesture = cue.Due <= 0 ? performed!.Timeline.Guides[cue.Index] : null;
+            if (!active && gesture != null)
+                return;
+            double low = Center(cue.Tone).X,
+                high = low;
+            if (gesture is { ChangesFret: true })
+            {
+                double target = Center(new(line, gesture.Target)).X;
+                double far = gesture.Route?.Across is int fret ? Center(new(line, fret)).X : low;
+                low = Math.Min(low, Math.Min(far, target));
+                high = Math.Max(high, Math.Max(far, target));
+            }
+            else if (VisibilityOf(cue.Tone.Fret) < .001)
+                continue;
+            double pad = (depth >= 2 ? radius * .8 : radius) + 2;
+            reserved[used++] = (low - pad, high + pad);
+        }
+        techniques.Draw(dc, p, line, mark, r, row, ActualWidth, left, dpi, reserved: reserved[..used]);
     }
 
     void PaintTarget(
@@ -176,7 +243,9 @@ internal sealed partial class GuidedFretboard
         int[]? fingers,
         int bar,
         int step,
-        int preBend = 0
+        int preBend = 0,
+        StringGesture? action = null,
+        double cents = 0
     )
     {
         uint bit = 1u << tone.Fret;
@@ -193,7 +262,7 @@ internal sealed partial class GuidedFretboard
             dc.PushClip(frettedArea);
             dc.PushOpacity(opacity);
         }
-        PaintTone(dc, tone, depth, progress, repeats, fingers, preBend);
+        PaintTone(dc, tone, depth, progress, repeats, fingers, preBend, action, cents);
         if (opacity < 1)
         {
             dc.Pop();
@@ -272,7 +341,9 @@ internal sealed partial class GuidedFretboard
         double phase,
         bool repeats,
         int[]? hand,
-        int preBend = 0
+        int preBend = 0,
+        StringGesture? action = null,
+        double cents = 0
     )
     {
         var p = Center(tone);
@@ -293,6 +364,11 @@ internal sealed partial class GuidedFretboard
         bool active = depth == 0;
         if (style == 1)
             Approach(dc, tone, p, phase, active && !repeats);
+        if (active && action is { ChangesFret: false })
+        {
+            p = GestureDrawing.Deflect(dc, p, s, cents, row, r);
+            r *= .92;
+        }
         if (style == 2)
         {
             // Project the wood and shade the pad. Keep its center on
@@ -333,21 +409,8 @@ internal sealed partial class GuidedFretboard
             3 => hand != null && hand[s] >= 0 ? Numbers[hand[s]] : "",
             _ => Numbers[tone.Fret],
         };
-        if (preBend > 0 && tone.Fret > 0 && (edges[tone.Fret] - Middle(tone.Fret)) * Scale(p.Y) > r + 20)
-        {
-            // Keep the finger at its physical fret. The arrow states how
-            // many semitones to push before picking, even in fret mode.
-            string up = preBend switch
-            {
-                1 => "↑1",
-                2 => "↑2",
-                3 => "↑3",
-                _ => "↑4",
-            };
-            var tip = new Point(p.X + (mirror ? -1 : 1) * (r + 10), p.Y);
-            dc.DrawRoundedRectangle(Face, null, new Rect(tip.X - 8.5, tip.Y - 7.5, 17, 15), 4, 4);
-            Glyph(dc, up, 10, S.Color[s], tip);
-        }
+        if (action != null && (active || action.Action != StringAction.Vibrato))
+            PaintMark(dc, p, s, action.Mark, r, mirror, active);
         if (value.Length > 0 && r >= 5.25)
         {
             int size = Math.Clamp((int)Math.Round(r * (value.Length > 1 ? 1.04 : 1.33)), 8, 18);

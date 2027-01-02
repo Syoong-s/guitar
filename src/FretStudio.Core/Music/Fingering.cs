@@ -14,6 +14,7 @@ public readonly record struct Attack(
     internal double Time { get; init; }
     internal double Duration { get; init; }
     internal short[]? SlidePath { get; init; }
+    internal int LegatoStep { get; init; }
     internal bool Foreground { get; init; }
     internal bool HeldBend { get; init; }
     internal double Arrival { get; init; }
@@ -56,6 +57,7 @@ public static class Fingering
         double Time,
         double Duration,
         short[]? SlidePath,
+        int LegatoStep,
         double Arrival
     )
     {
@@ -65,9 +67,8 @@ public static class Fingering
         {
             if (SlidePath is not { Length: > 1 } c || Duration <= 0 || time <= Time)
                 return Fret;
-            double pos = Math.Min(1, (time - Time) / Duration) * (c.Length - 1);
-            int i = Math.Min((int)pos, c.Length - 2);
-            return Fret + (int)Math.Round((c[i] + (c[i + 1] - c[i]) * (pos - i)) / 100);
+            double cents = StringGesture.Sample(c, (time - Time) / Duration);
+            return Fret + (int)Math.Round(StringGesture.Travel(cents, LegatoStep));
         }
 
         internal double Importance(int step)
@@ -187,6 +188,7 @@ public static class Fingering
                 note.Time,
                 note.Duration,
                 note.SlidePath,
+                note.LegatoStep,
                 note.Arrival
             );
         }
@@ -652,7 +654,8 @@ public static class Fingering
                                 prev.Shapes[k / width],
                                 shape,
                                 cur.Step - prev.Step,
-                                playable ? secondsPerStep : 0
+                                playable ? secondsPerStep : 0,
+                                prev.Voices
                             ) * (active == null ? 1 : 1.23);
                     double score = costs[k] + baseCost;
                     if (score >= next[j + width - 1])
@@ -797,6 +800,18 @@ public static class Fingering
             double pos = Hand(path);
             double spread = Math.Max(0, high - low);
             double cost = spread * spread * .17;
+            if (playable && spread > 3)
+            {
+                double stretch = spread - 3;
+                cost +=
+                    stretch
+                    * (
+                        low < 7 ? 2.1
+                        : low < 12 ? 1.45
+                        : .85
+                    )
+                    * (hand.Bends != 0 ? 1.6 : 1);
+            }
             for (int j = 0; j < path.Length; j++)
             {
                 var t = path[j];
@@ -807,14 +822,14 @@ public static class Fingering
                     cost += (notes[j].Layered ? .04 : .075) * ((notes[j].StringCosts >> ((t.String - 1) * 5)) & 31);
                 // A high melody can sit above an open string. Prefer that
                 // option to squeezing the thick strings onto the last frets.
-                if (playable && notes[j].Layered && t.String >= 4 && t.Fret > 17 && path.Length >= 2)
+                if (playable && notes[j].Layered && t.String >= 4 && t.Fret > 15)
                 {
-                    double above = t.Fret - 17;
-                    cost += .105 * above * above + .07 * (t.String - 3) * above;
+                    double above = t.Fret - 15;
+                    cost += .11 * above * above + .16 * (t.String - 3) * above;
                 }
                 if (playable && notes[j].Bend && !notes[j].Slide)
                 {
-                    cost += .48 * Math.Max(0, t.String - 3) + .57 * Math.Max(0, 4 - t.Fret);
+                    cost += 1.25 * Math.Max(0, t.String - 3) + .74 * Math.Max(0, 4 - t.Fret);
                     // Large bends on a wound string or next to the nut
                     // can be very stiff. Try a plain string farther up
                     // the neck without forcing a sudden change of position.
@@ -858,7 +873,14 @@ public static class Fingering
                 continue;
             int min = fret > 0 ? Math.Min(fret, low) : low,
                 max = Math.Max(fret, high);
-            if (max - min > (min < 7 ? 4 : 5))
+            if (
+                max - min
+                > (
+                    playable ? Fretting.SpanLimit(min)
+                    : min < 7 ? 4
+                    : 5
+                )
+            )
                 continue;
             path[i] = new(s, fret);
             Explore(
@@ -877,7 +899,7 @@ public static class Fingering
         }
     }
 
-    static double Transition(Shape a, Shape b, int gap, double seconds)
+    static double Transition(Shape a, Shape b, int gap, double seconds, Attack[] previous)
     {
         double shift = a.Position * b.Position == 0 ? 0 : Math.Abs(a.Position - b.Position);
         double cost = .2 * shift + .52 * Math.Max(0, shift - 3);
@@ -892,6 +914,21 @@ public static class Fingering
         foreach (var note in b.Notes)
             if (old.Pitch() == note.Pitch() && old != note)
                 cost += .9;
-        return cost * Math.Min(1, 4.0 / gap);
+        // A long held note can be re-picked immediately. Its written
+        // attack may be many beats back, but the hand is still there.
+        double keep = 0;
+        if (
+            seconds > 0
+            && a.Notes.Length == 1
+            && b.Notes.Length == 1
+            && a.Notes[0] != b.Notes[0]
+            && a.Notes[0].Pitch() == b.Notes[0].Pitch()
+            && (a.Kept ?? previous) is [var prior]
+            && prior.Duration > 0
+            && prior.SlidePath == null
+            && Math.Abs(prior.Time + prior.Duration - b.Time) < .08
+        )
+            keep = 2.8;
+        return keep + cost * Math.Min(1, 4.0 / gap);
     }
 }

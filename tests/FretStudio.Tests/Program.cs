@@ -23,6 +23,10 @@ static partial class Program
             return Fit22(args[1], args.ElementAtOrDefault(2));
         if (args is ["--verify-board", var filePath])
             return VerifyBoard(filePath);
+        if (args is ["--verify-hand", var tabPath])
+            return VerifyHand(tabPath);
+        if (args is ["--gestures", var scorePath])
+            return ReportGestures(scorePath);
         if (args is ["--follow-profile"])
         {
             FollowingProfile.Run();
@@ -200,13 +204,25 @@ static partial class Program
                     StablePickDirection,
                     CorrectHeldNote,
                     ElectricRoundTrip,
+                    PairedSeparation,
+                    SustainedDuet,
+                    SoftChordVoice,
+                    PitchGestures,
+                    ConnectedFrets,
+                    CommonDip,
+                    LeadRetakes,
+                    ParallelParts,
+                    StereoIntervals,
                     PluckDecoding,
+                    NonGuitarSounds,
                     DelayRecognition,
                     Transcription,
                     AnalysisLimits,
                 }
             )
             {
+                if (args is ["--no-inference"] && (test == Transcription || test == NetworkParity))
+                    continue;
                 if (partition >= 0 && (test == Transcription) != (partition > 0))
                     continue;
                 var time = Stopwatch.StartNew();

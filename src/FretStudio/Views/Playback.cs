@@ -39,8 +39,10 @@ internal sealed partial class MainWindow
         double elapsed = Song.TimeAt(state.Step);
         timeText!.Text = Guitar.Clock(elapsed);
         var performance = scoreView.Performance;
-        bool gripChanged =
-            performance?.UpdateGrip(Options, state.Step + (liveSession == null ? 0 : liveFraction), pass) == true;
+        double cursor = state.Step + (liveSession == null ? 0 : liveFraction);
+        bool gripChanged = performance?.UpdateGrip(Options, cursor, pass) == true;
+        if (board?.Visibility == Visibility.Visible && previewTone == null)
+            board.Expression(performance, cursor);
         if (
             activeStep == local
             && activeBar == bar
@@ -135,12 +137,14 @@ internal sealed partial class MainWindow
         }
         if (micMode)
             return;
+        var expression = previewTone == null ? scoreView?.Performance : null;
         string Single(Tone tone)
         {
             int pitch = tone.Pitch(Song.Capo);
             int attack = hit?.AttackPitch(tone, Song.Capo) ?? pitch;
             string motion =
-                attack > pitch ? $" · 预推 {attack - pitch} 个半音"
+                expression?.Guide(tone.String) is { } action ? " · " + action.Instruction
+                : attack > pitch ? $" · 预推 {attack - pitch} 个半音"
                 : hit?.SlideOn(tone.String) is { } guide
                     ? $" → {PlayedTone.Destination(guide.Slide!, tone.Fret)} 品"
                 : "";
@@ -149,7 +153,10 @@ internal sealed partial class MainWindow
         string ChordPosition(Tone tone)
         {
             string fret = tone.Fret == 0 ? "空弦" : tone.Fret + " 品";
-            string push = bends[tone.String] > 0 ? $" 预推 {bends[tone.String]} 半音" : "";
+            string push =
+                expression?.Guide(tone.String) is { } action ? " " + action.Mark
+                : bends[tone.String] > 0 ? $" 预推 {bends[tone.String]} 半音"
+                : "";
             return $"{tone.String} 弦 {fret}{push}";
         }
         positionText!.Text = tones.Length switch

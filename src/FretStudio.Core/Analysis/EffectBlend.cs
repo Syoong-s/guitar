@@ -58,6 +58,29 @@ internal static class EffectBlend
     const int Span = 4 * PluckMap.Hz;
     const int Taper = 8;
 
+    // A pedal can divert the *tail* of a note while its attack is
+    // still clear in the isolated guitar. Look for a sustained deficit
+    // in a phrase with two independently identified players. Dense,
+    // uncertain bands (e.g. keyboards and cymbals) must not qualify.
+    struct Activity
+    {
+        public int Sounds,
+            Clear,
+            Deficit,
+            Both;
+
+        internal readonly double Return(Activity before)
+        {
+            int sounds = Sounds - before.Sounds,
+                clear = Clear - before.Clear;
+            int missing = Deficit - before.Deficit;
+            if (sounds < 50 || missing < 6 || Both - before.Both < 20 || clear == 0)
+                return 0;
+            double trust = Math.Clamp((clear / (double)sounds - .62) * 6, 0, 1);
+            return trust * Math.Clamp((missing / (double)clear - .005) * 32, 0, 1);
+        }
+    }
+
     internal static void Extend(float[] mask, PartEvidence parts, CancellationToken cancel)
     {
         if (parts.Isolated is not { } isolated)
@@ -66,14 +89,35 @@ internal static class EffectBlend
         int n = stage.Frames;
         var counts = new int[n + 1];
         var lost = new double[n + 1];
+        var activity = new Activity[n + 1];
         for (int t = 0; t < n; t++)
         {
             if ((t & 255) == 0)
                 cancel.ThrowIfCancellationRequested();
             counts[t + 1] = counts[t];
             lost[t + 1] = lost[t];
+            ref var frame = ref activity[t + 1];
+            frame = activity[t];
+            bool lead = false,
+                backing = false;
             for (int k = 40; k <= 88; k++)
             {
+                if (stage.Read(t, k, PartHead.Sound) > .67f)
+                {
+                    frame.Sounds++;
+                    float a = stage.Read(t, k, PartHead.LeadSound),
+                        b = stage.Read(t, k, PartHead.RhythmSound);
+                    if (Math.Max(a, b) > .90f)
+                    {
+                        frame.Clear++;
+                        if (isolated.Read(t, k, PartHead.Sound) < .58f)
+                            frame.Deficit++;
+                        if (a > b + .25f)
+                            lead = true;
+                        else if (b > a + .25f)
+                            backing = true;
+                    }
+                }
                 double attack = stage.Read(t, k, PartHead.Attack);
                 if (
                     attack < .80
@@ -85,10 +129,12 @@ internal static class EffectBlend
                 counts[t + 1]++;
                 lost[t + 1] += Math.Clamp((attack - isolated.Peak(t, k, PartHead.Attack) - .16) * 1.9, 0, 1);
             }
+            if (lead && backing)
+                frame.Both++;
         }
-        if (lost[n] < 3)
+        if (counts[n] < 3 || lost[n] < 3 && activity[n].Deficit < 6)
             return;
-        double overall = Math.Clamp((lost[n] / counts[n] - .025) * 39, 0, 1);
+        double overall = lost[n] < 3 ? 0 : Math.Clamp((lost[n] / counts[n] - .025) * 39, 0, 1);
         var gain = new double[n + 1];
         for (int t = 0; t < n; t++)
         {
@@ -108,7 +154,9 @@ internal static class EffectBlend
             // Cover only an active phrase. Silence between sections must
             // stay silent even when the preceding return was very loud.
             bool active = counts[Math.Min(n, t + 31)] != counts[Math.Max(0, t - 30)];
-            gain[t + 1] = gain[t] + (active ? likely * strength : 0);
+            double attacks = lost[n] >= 3 ? likely * strength : 0;
+            double sustain = activity[hi].Return(activity[lo]);
+            gain[t + 1] = gain[t] + (active ? Math.Max(attacks, sustain) : 0);
         }
         for (int i = 0; i < mask.Length; i++)
         {

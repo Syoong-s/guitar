@@ -283,6 +283,8 @@ public static class ScoreFiles
         var performance = PerformanceMap.Build(song);
         var written = WrittenPart.Engrave(song, performance, true);
         var bends = new WrittenBends(performance);
+        var playing = new (double Start, double End)[7];
+        int next = 0;
         for (int i = 0; i < song.Bars.Count; i++)
         {
             var bar = song.Bars[i];
@@ -330,6 +332,16 @@ public static class ScoreFiles
                 );
             foreach (var glyph in written[i])
             {
+                int step = i * song.BarSize + glyph.Step;
+                while (
+                    performance != null
+                    && next < performance.Notes.Length
+                    && performance.Notes[next].Written <= step
+                )
+                {
+                    ref readonly var note = ref performance.Notes[next++];
+                    playing[note.String] = (note.Start, note.End);
+                }
                 var notes = glyph.Notes ?? [default];
                 for (int j = 0; j < notes.Length; j++)
                 {
@@ -359,6 +371,16 @@ public static class ScoreFiles
                         n.Add(new XElement("dot"));
                     if (!glyph.Rest)
                     {
+                        // MusicXML offsets are independent of the written
+                        // divisions. Apply each only at its end of a tie.
+                        if (performance != null)
+                        {
+                            var (start, end) = playing[tone.String];
+                            if (!tieIn && Math.Abs(start - step) > 1e-8)
+                                n.SetAttributeValue("attack", (decimal)Math.Round(start - step, 8));
+                            if (!tieOut && Math.Abs(end - step - glyph.Length) > 1e-8)
+                                n.SetAttributeValue("release", (decimal)Math.Round(end - step - glyph.Length, 8));
+                        }
                         n.Add(
                             new XElement(
                                 "notations",
@@ -368,18 +390,12 @@ public static class ScoreFiles
                                     "technical",
                                     new XElement("string", tone.String),
                                     new XElement("fret", tone.Fret),
-                                    bends.At(
-                                        i * song.BarSize + glyph.Step,
-                                        glyph.Length,
-                                        tone.String,
-                                        tieIn,
-                                        tone.Fret
-                                    )
+                                    bends.At(step, glyph.Length, tone.String, tieIn, tone.Fret)
                                 )
                             )
                         );
                         if (!tieIn)
-                            n.Add(bends.Play(i * song.BarSize + glyph.Step, tone.String));
+                            n.Add(bends.Play(step, tone.String));
                     }
                     measure.Add(n);
                 }

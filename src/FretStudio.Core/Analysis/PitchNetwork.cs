@@ -5,13 +5,20 @@ using System.Runtime.Intrinsics;
 
 namespace FretStudio.Analysis;
 
+internal interface IPitchWindow
+{
+    ReadOnlySpan<float> Notes { get; }
+    ReadOnlySpan<float> Onsets { get; }
+    void Predict(ReadOnlySpan<float> audio, CancellationToken cancel);
+}
+
 /// <summary>
 /// Fixed-shape CPU inference for Spotify Basic Pitch (ICASSP 2022).
 /// The weights are transposed at build time by tools/pack-model.py. No platform
 /// specific inference runtime, worker process or persistent model cache is needed.
 /// Instances are reused across overlapping windows of one recording.
 /// </summary>
-internal sealed class PitchNetwork
+internal sealed class PitchNetwork : IPitchWindow
 {
     internal const int Samples = 43844,
         Frames = 172,
@@ -61,10 +68,10 @@ internal sealed class PitchNetwork
         return values;
     }
 
-    internal ReadOnlySpan<float> Notes => notes2.Output;
-    internal ReadOnlySpan<float> Onsets => onsets2.Output;
+    public ReadOnlySpan<float> Notes => notes2.Output;
+    public ReadOnlySpan<float> Onsets => onsets2.Output;
 
-    internal void Predict(ReadOnlySpan<float> audio, CancellationToken cancel = default)
+    public void Predict(ReadOnlySpan<float> audio, CancellationToken cancel = default)
     {
         if (audio.Length != Samples)
             throw new ArgumentException("音频窗口长度不正确。");

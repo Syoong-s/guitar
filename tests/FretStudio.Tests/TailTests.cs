@@ -755,6 +755,7 @@ static partial class Program
 
     static void RecoverHeldChord()
     {
+        LongBassRelease();
         static Detection String(bool mute = false, bool pick = false, bool foreground = false)
         {
             var wave = SoundingString(_ => 69, t => mute && t >= .74 ? .35 : 1);
@@ -815,6 +816,79 @@ static partial class Program
             "an optional sustain may not take the next string"
         );
         Check(used.Count == 2 && free.Count == 2, "release review leaves the attacks unchanged");
+    }
+
+    static void LongBassRelease()
+    {
+        const int rate = Transcriber.SampleRate,
+            pitch = 42;
+        static StringReview Hear(bool mute = false, bool reset = false, float? attack = null, bool repick = false)
+        {
+            var clip = new GuitarPreview();
+            double f = Guitar.Hertz(pitch);
+            for (int from = 0; from < 7 * rate; from += GuitarPreview.Chunk)
+            {
+                var left = new short[Math.Min(7 * rate - from, GuitarPreview.Chunk)];
+                var right = new short[left.Length];
+                for (int i = 0; i < left.Length; ++i)
+                {
+                    double t = (from + i) / (double)rate;
+                    if (t >= 6.35 || mute && t is >= 5 and < 5.16)
+                        continue;
+                    double phase = Math.Tau * f * t + (reset && t >= 5 ? Math.PI : 0);
+                    double volume = repick && t >= 5.4 ? 1.4 : 1;
+                    left[i] = (short)(12000 * volume * Math.Exp(-.21 * t) * Math.Sin(phase));
+                    right[i] = (short)-left[i];
+                }
+                clip.Append(left, right);
+            }
+            var spectrum = new PartialSpectrum(clip, default);
+            var field = new PitchField(spectrum.Frames);
+            if (attack is { } logit)
+            {
+                const int first = 2 * PickupFeatures.Valid;
+                field.Append(
+                    first,
+                    EvidenceGrid(PitchField.Heads, (t, p, h) =>
+                        first + t == 270 && p == pitch && h == PitchField.Attack ? logit : -10
+                    )
+                );
+            }
+            return new StringReview(spectrum, field);
+        }
+        var held = Hear();
+        Detection Try(StringReview review, double length = 5, bool next = false)
+        {
+            List<Detection> notes = [new(0, length, pitch, .91)];
+            if (next)
+                notes.Add(new(5.46, .3, pitch, .87));
+            review.ContinueString(notes, default);
+            return notes[0];
+        }
+        var note = Try(held);
+        Check(
+            note.Ring is { End: > 6.25 and < 6.45 } && note.Duration == 5,
+            "a decaying low string outlasts the initial five-second window"
+        );
+        Check(Try(held, next: true).Ring is { End: >= 5.4 and <= 5.46 }, "stop at the next pluck");
+        Check(Try(held, 4.86).Ring == null, "ordinary releases still need sustained pitch votes");
+        Check(Try(Hear(mute: true)).Ring == null, "a silent gap separates same-pitch notes");
+        Check(Try(Hear(reset: true)).Ring == null, "a phase reset ends an apparently sustained tone");
+        Check(Try(Hear(attack: 1)).Ring is { End: > 6.25 }, "continuous decay survives an ambiguous attack");
+        Check(Try(Hear(attack: 1, repick: true)).Ring is { End: <= 5.4 }, "a new envelope confirms a soft pick");
+        Check(Try(Hear(attack: 3)).Ring is { End: <= 5.4 }, "a strong onset still limits the tail");
+        var score = new Score
+        {
+            Title = "延音",
+            Bpm = 120,
+            Bars = [new() { Hits = [new(0, 16, [new Tone(6, 2)])] }, new(), new(), new()],
+        };
+        ExpressiveTab.Attach(score, new() { [(0, pitch)] = note }, 0, .125, default, playable: true);
+        score.Validate();
+        Check(
+            score.Count == 1 && score.Bars[0].Hits[0].Performance![0].Length * .125 is > 6.25 and < 6.45,
+            "keep one playable attack through the final decay"
+        );
     }
 
     static void MissingStrings()

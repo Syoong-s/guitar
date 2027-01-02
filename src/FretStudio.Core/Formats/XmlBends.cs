@@ -12,35 +12,77 @@ internal sealed class WrittenBends
     readonly record struct Gesture(int Start, int Length, BendMotion[] Moves);
 
     readonly Dictionary<(int Step, int String), Gesture> notes = [];
-    readonly Dictionary<(int Step, int String), short[]> slides = [];
-    internal const string SlideType = "FretStudio.SlideCents";
+
+    readonly record struct Technique(string Type, short[] Curve, string Text);
+
+    readonly Dictionary<(int Step, int String), Technique> techniques = [];
+    internal const string SlideType = "FretStudio.SlideCents",
+        ArmType = "FretStudio.TremoloBarCents",
+        BendType = "FretStudio.BendCents",
+        VibratoType = "FretStudio.VibratoCents";
     readonly Gesture[] current = new Gesture[7];
 
     internal WrittenBends(PerformanceMap? performance)
     {
         if (performance == null)
             return;
-        foreach (var n in performance.Notes)
+        for (int i = 0; i < performance.Notes.Length; i++)
+        {
+            ref readonly var n = ref performance.Notes[i];
+            if (n.Cents == null)
+                continue;
+            var key = (n.Written, n.String);
+            var guide = performance.Guides[i];
             if (n.Slide)
-                slides[(n.Written, n.String)] = n.Cents!;
-            else if (n.Cents != null && BendMotion.Describe(n.Cents) is { Length: > 0 } moves)
-                notes[(n.Written, n.String)] = new(
-                    n.Written,
-                    Math.Max(1, (int)Math.Round(n.End) - n.Written),
-                    moves
-                );
+            {
+                string label = guide?.Action switch
+                {
+                    StringAction.HammerOn => "hammer-on",
+                    StringAction.PullOff => "pull-off",
+                    _ => "slide",
+                };
+                techniques[key] = new(SlideType, n.Cents, label);
+                continue;
+            }
+            if (n.TremoloBar || guide?.Action == StringAction.Vibrato)
+            {
+                techniques[key] = n.TremoloBar
+                    ? new(ArmType, n.Cents, "tremolo bar")
+                    : new(VibratoType, n.Cents, "vibrato");
+                continue;
+            }
+            var moves = Motions(n.Cents, guide is { Action: StringAction.Bend, Amount: 50 });
+            if (moves.Length > 0)
+            {
+                notes[key] = new(n.Written, Math.Max(1, (int)Math.Round(n.End) - n.Written), moves);
+                // Standard bend legs round to playable intervals. Preserve
+                // the continuous motion too, including a vibrato at the top.
+                techniques[key] = new(BendType, n.Cents, "");
+            }
+        }
+    }
+
+    internal static BendMotion[] Motions(short[] path, bool quarter)
+    {
+        var moves = BendMotion.Describe(path);
+        if (moves.Length != 0 || !quarter || path.Max() < 48 || path[0] > 25)
+            return moves;
+        int top = Array.IndexOf(path, path.Max());
+        double peak = top / (path.Length - 1d);
+        BendMotion rise = new(0, peak, 0, 50);
+        return path[^1] <= 18 ? [rise, new(peak, 1, 50, 0)] : [rise];
     }
 
     // A slide is a single sounding string. A second written attack or
     // a nine-semitone bend would give the player the wrong instruction.
     internal XElement? Play(int step, int line) =>
-        slides.TryGetValue((step, line), out var slide)
+        techniques.TryGetValue((step, line), out var technique)
             ? new XElement(
                 "play",
                 new XElement(
                     "other-play",
-                    new XAttribute("type", SlideType),
-                    string.Join(" ", slide.Select(x => x.ToString(CultureInfo.InvariantCulture)))
+                    new XAttribute("type", technique.Type),
+                    string.Join(" ", technique.Curve.Select(x => x.ToString(CultureInfo.InvariantCulture)))
                 )
             )
             : null;
@@ -49,10 +91,12 @@ internal sealed class WrittenBends
     {
         if (!tied)
             current[line] = notes.GetValueOrDefault((step, line));
-        if (!tied && slides.TryGetValue((step, line), out var slide))
+        if (!tied && techniques.TryGetValue((step, line), out var technique) && technique.Type != BendType)
         {
-            int target = PlayedTone.Destination(slide, fret);
-            yield return new XElement("other-technical", $"slide {fret} → {target}");
+            string label = technique.Text;
+            if (technique.Type == SlideType)
+                label += " " + SlideRoute.Trace(technique.Curve, fret).Frets;
+            yield return new XElement("other-technical", label);
             yield break;
         }
         var note = current[line];
@@ -99,14 +143,24 @@ internal sealed class ImportedBends
 
     readonly Dictionary<(int Staff, int Step, int String), List<Motion>> notes = [];
 
-    readonly Dictionary<(int Staff, int Step, int String), short[]> slides = [];
+    readonly Dictionary<(int Staff, int Step, int String), (string Type, short[] Cents)> techniques = [];
 
-    internal void ReadSlide(XElement item, int staff, int step, int line)
+    internal void ReadTechnique(XElement item, int staff, int step, int line)
     {
-        string? raw = item.Element("play")
+        var data = item.Element("play")
             ?.Elements("other-play")
-            .FirstOrDefault(p => (string?)p.Attribute("type") == WrittenBends.SlideType)
-            ?.Value;
+            .FirstOrDefault(p =>
+                (string?)p.Attribute("type")
+                    is WrittenBends.SlideType
+                        or WrittenBends.ArmType
+                        or WrittenBends.BendType
+                        or WrittenBends.VibratoType
+            );
+        if (data == null)
+            return;
+        var raw = data.Value;
+        string type = (string)data.Attribute("type")!;
+        int limit = type == WrittenBends.SlideType ? PlayedTone.SlideLimit : 400;
         if (raw is not { Length: > 0 and <= 1536 })
             return;
         var fields = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -116,11 +170,11 @@ internal sealed class ImportedBends
         for (int i = 0; i < fields.Length; i++)
             if (
                 !short.TryParse(fields[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out contour[i])
-                || Math.Abs((int)contour[i]) > PlayedTone.SlideLimit
+                || Math.Abs((int)contour[i]) > limit
             )
                 return;
-        if (contour.Any(c => Math.Abs((int)c) >= 65))
-            slides[(staff, step, line)] = contour;
+        if (type is WrittenBends.VibratoType or WrittenBends.BendType || contour.Any(c => Math.Abs((int)c) >= 65))
+            techniques[(staff, step, line)] = (type, contour);
     }
 
     static double Number(string? s, double fallback) =>
@@ -159,14 +213,49 @@ internal sealed class ImportedBends
         }
     }
 
-    internal bool IsSlide(int staff, int step, int line) => slides.ContainsKey((staff, step, line));
+    internal bool IsSlide(int staff, int step, int line) =>
+        techniques.GetValueOrDefault((staff, step, line)).Type == WrittenBends.SlideType;
+
+    internal bool UsesArm(int staff, int step, int line) =>
+        techniques.GetValueOrDefault((staff, step, line)).Type == WrittenBends.ArmType;
+
+    // A tied note can split one bend over several glyphs. If an editor
+    // changed or removed a leg, honour the written score instead.
+    static bool Matches(short[] path, List<Motion> moves, int length)
+    {
+        int i = 0;
+        foreach (var leg in WrittenBends.Motions(path, true))
+        {
+            if (i == moves.Count || Math.Abs(moves[i].At - length * leg.From) > .01)
+                return false;
+            int remaining = leg.End - leg.Start;
+            while (remaining != 0)
+            {
+                if (
+                    i == moves.Count
+                    || moves[i].Delta * remaining <= 0
+                    || Math.Abs(moves[i].Delta) > Math.Abs(remaining)
+                )
+                    return false;
+                remaining -= moves[i++].Delta;
+            }
+            if (Math.Abs(moves[i - 1].Until - length * leg.To) > .01)
+                return false;
+        }
+        return i == moves.Count;
+    }
 
     internal short[]? Curve(int staff, int step, int line, int length)
     {
-        if (slides.TryGetValue((staff, step, line), out var slide))
-            return slide;
+        if (
+            techniques.TryGetValue((staff, step, line), out var technique)
+            && technique.Type != WrittenBends.BendType
+        )
+            return technique.Cents;
         if (!notes.TryGetValue((staff, step, line), out var moves) || moves.Count == 0)
             return null;
+        if (technique.Type == WrittenBends.BendType && Matches(technique.Cents, moves, length))
+            return technique.Cents;
         int count = Math.Clamp(length * 8 + 1, 17, 256);
         var values = new short[count];
         for (int k = 0; k < count; k++)

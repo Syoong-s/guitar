@@ -6,6 +6,7 @@ time warping or pitch shifting. Missing frames count against coverage.
 
 import argparse
 import json
+import subprocess
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -84,12 +85,36 @@ def judge(target, gesture, notes):
     right = continuous and sound and match.mean() >= 0.8
     result["sound"] = int(right)
     result["technique"] = int(right and movement)
+    if "guide" in n:
+        # The acoustic score alone cannot tell a slide from a hammer-on.
+        # Ask what the practice UI will actually tell the guitarist to do.
+        guide = n["guide"]
+        if gesture in ("rise", "landing", "slide"):
+            delta = target["depth"] * (-100 if gesture == "slide" else 100)
+            correct = guide["action"] == "Slide" and guide["amount"] == delta
+        elif gesture == "bend":
+            correct = guide["mark"] == f'↑{target["depth"]}↓'
+        else:
+            correct = guide["action"] in (None, "Vibrato")
+        result["displayed"] = int(right and correct)
     return result
 
 
-def measure(case, folder):
-    notes = [at_attack(n) for n in read_notes(folder)]
-    ref = case["notes"]
+def measure(case, folder, marks=False, lead=False):
+    notes = read_notes(folder, "lead" if lead else "mix")
+    if marks and notes:
+        root = Path(__file__).resolve().parents[1]
+        tests = root / "tests/FretStudio.Tests/bin/Release/net10.0/FretStudio.Tests.dll"
+        score = folder / ("professional-主音吉他.fret" if lead else "professional.fret")
+        origin = load(folder / "professional.json")["origin"]
+        guides = json.loads(subprocess.check_output(["dotnet", str(tests), "--gestures", str(score)]))
+        for n, guide in zip(notes, guides, strict=True):
+            if (n["string"] != guide["line"] or n["pitch"] != guide["pitch"]
+                    or abs(n["time"] - origin - guide["at"]) > 1e-5):
+                raise ValueError(f"Performance clock or tone mismatch in {score}")
+            n["guide"] = guide
+    notes = [at_attack(n) for n in notes]
+    ref = [n for n in case["notes"] if not lead or n["lead"]]
     stats = Counter(
         cases=1,
         empty=int(not notes),
@@ -97,15 +122,19 @@ def measure(case, folder):
         predicted=len(notes),
         matched=len(assignment(ref, notes)),
     )
+    if marks:
+        stats["displayed"] = 0
     for target in case["targets"]:
         stats.update(judge(target, case["gesture"], notes))
     return stats
 
 
-def evaluate(cases):
+def evaluate(cases, marks=False, lead=False):
     stats = defaultdict(Counter)
     for case, folder in cases:
-        row = measure(case, folder)
+        if lead and case["texture"] != "pair":
+            continue
+        row = measure(case, folder, marks, lead)
         for key in ("total", case["gesture"], case["texture"], case["name"]):
             stats[key].update(row)
     if not stats:
@@ -126,15 +155,20 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path, help="Exercise directory or comparison ZIP")
     parser.add_argument("predictions", nargs="?", type=Path, help="Desktop test output")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--marks", action="store_true", help="Check the actual TAB and neck guides")
+    parser.add_argument("--lead", action="store_true", help="Evaluate the lead part in two-guitar takes")
     args = parser.parse_args()
     if args.source.is_dir():
         if not args.predictions or not args.predictions.is_dir():
             parser.error("Supply the folder containing predictions")
         results = evaluate(
-            (load(p), args.predictions / p.stem)
-            for p in sorted(args.source.glob("glide-*.json"))
+            ((load(p), args.predictions / p.stem) for p in sorted(args.source.glob("glide-*.json"))),
+            marks=args.marks,
+            lead=args.lead,
         )
     else:
+        if args.marks or args.lead:
+            parser.error("--marks and --lead require a directory of scores")
         with zipfile.ZipFile(args.source) as archive:
             results = compare(zipfile.Path(archive))
     text = json.dumps(results, indent=2)

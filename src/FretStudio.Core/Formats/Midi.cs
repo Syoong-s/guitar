@@ -12,6 +12,7 @@ internal static class Midi
     // explicitly marked tracks we write use one MIDI channel per string.
     static ReadOnlySpan<byte> StringMarker => "FretStudio.StringChannels.1"u8;
     static ReadOnlySpan<byte> SlideMarker => "FretStudio.Slide."u8;
+    static ReadOnlySpan<byte> ArmMarker => "FretStudio.TremoloBar."u8;
     static ReadOnlySpan<byte> RhythmMarker => "FretStudio.StringChannels.Rhythm.1"u8;
 
     // Reserve General MIDI percussion (zero-based channel 9).
@@ -83,6 +84,8 @@ internal static class Midi
             List<short>?[] bends = new List<short>?[16];
             var slideAt = new long[6];
             Array.Fill(slideAt, -1L);
+            var armAt = new long[6];
+            Array.Fill(armAt, -1L);
             var ranges = new int[16];
             Array.Fill(ranges, 400);
             var rpn = new int[16];
@@ -121,16 +124,17 @@ internal static class Midi
                         expression = [];
                         second = true;
                     }
-                    if (
-                        type == 1
-                        && expression != null
-                        && len == SlideMarker.Length + 1
-                        && bytes.AsSpan(at, len - 1).SequenceEqual(SlideMarker)
-                    )
+                    if (type == 1 && expression != null && len > 1)
                     {
                         int line = bytes[at + len - 1] - '1';
                         if ((uint)line < 6)
-                            slideAt[line] = ticks;
+                        {
+                            var tag = bytes.AsSpan(at, len - 1);
+                            if (tag.SequenceEqual(SlideMarker))
+                                slideAt[line] = ticks;
+                            else if (tag.SequenceEqual(ArmMarker))
+                                armAt[line] = ticks;
+                        }
                     }
                     if (type == 3 && len > 0)
                         name = ScoreFiles.Trim(Encoding.UTF8.GetString(bytes, at, Math.Min(len, 200)), 60);
@@ -220,17 +224,24 @@ internal static class Midi
                         if (fret is >= 0 and <= 24 && place > old.Start)
                         {
                             preferred = new Tone(str, fret);
+                            long startTick = (long)Math.Round(old.Start * ppq / 4);
+                            // A rounded MIDI tick can land just outside the
+                            // offset range. Keep the independent note-off.
+                            double offset = Math.Clamp(old.Start - old.Step, -.49, .49);
                             expression[(old.Step, str)] = new PlayedTone(
                                 str,
-                                Math.Clamp(old.Start - old.Step, -.49, .49),
-                                Math.Clamp(place - old.Start, 1d / 120, 128),
+                                offset,
+                                Math.Clamp(place - (old.Step + offset), 1d / 120, 128),
                                 old.Velocity,
                                 Expression: levels[channel] is { Count: >= 2 } volume ? [.. volume] : null
-                            ).WithCurve(
+                            )
+                            {
+                                TremoloBar = armAt[channel] == startTick,
+                            }.WithCurve(
                                 bends[channel] is { Count: >= 2 } pitch ? [.. pitch] : null,
-                                slideAt[channel] == (long)Math.Round(old.Start * ppq / 4)
+                                slideAt[channel] == startTick
                             );
-                            slideAt[channel] = -1;
+                            slideAt[channel] = armAt[channel] = -1;
                         }
                         bends[channel] = null;
                         levels[channel] = null;
@@ -418,11 +429,12 @@ internal static class Midi
             Advance(start);
             Move(start);
             // External players hear the standard pitch-wheel events. On
-            // import distinguish a short slide from a bend of the same size.
-            if (n.Slide)
+            // import distinguish slides and bridge dips from finger bends.
+            if (n.Slide || n.TremoloBar)
             {
-                stream.Write([0xff, 1, (byte)(SlideMarker.Length + 1)]);
-                stream.Write(SlideMarker);
+                var technique = n.Slide ? SlideMarker : ArmMarker;
+                stream.Write([0xff, 1, (byte)(technique.Length + 1)]);
+                stream.Write(technique);
                 stream.Write([(byte)('0' + n.String), 0]);
             }
             stream.Write([(byte)(0x90 + c), (byte)n.Pitch, (byte)n.Velocity]);

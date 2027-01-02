@@ -13,7 +13,7 @@ internal static class StringSlide
     // immediately after the attack can still be a pre-bent string.
     static bool LateDescent(Detection n, short[] curve)
     {
-        if (n.Duration < .56 || curve[^1] > -58 || curve.Max() > 53)
+        if (n.Duration < .56 || curve[^1] > -50 || curve.Max() > 53)
             return false;
         int start = Array.FindIndex(curve, x => x < -56);
         double time = n.Duration * start / (curve.Length - 1);
@@ -22,8 +22,23 @@ internal static class StringSlide
         int low = 0;
         for (int j = start; j < curve.Length; j++)
         {
-            if (curve[j] - low > 72)
-                return false;
+            if (curve[j] - low > 72 || low <= -84 && curve[j] > -58)
+            {
+                // The damper or an underlying chord can pull the last
+                // analysis window away from a clearly landed slide.
+                // Keep the measured audio curve. Ignore only a very short
+                // rebound after a stable fret, never a sustained return.
+                double frame = n.Duration / (curve.Length - 1);
+                if (low > -84 || (curve.Length - j) * frame > .025)
+                    return false;
+                int destination = (int)Math.Round(low / 100d) * 100;
+                int required = Math.Max(3, (int)Math.Round(.05 / frame));
+                int confirmed = 0;
+                for (int k = Math.Max(start, j - required - 2); k < j; k++)
+                    if (Math.Abs(curve[k] - destination) < 40)
+                        confirmed++;
+                return confirmed >= required;
+            }
             low = Math.Min(low, (int)curve[j]);
         }
         return low <= -84;

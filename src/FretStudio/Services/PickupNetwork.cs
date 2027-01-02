@@ -15,8 +15,8 @@ internal enum PickupModel
     Confidence,
 }
 
-// Small CPU network. The large separator is already disposed before this
-// session is opened. Reuse all scratch tensors across views and windows.
+// The large separator has been disposed before these GPU sessions open.
+// Process a window through each required head, then reuse its tensors.
 internal sealed class PickupNetwork : IDisposable
 {
     static readonly string[] Inputs = ["spectrum"],
@@ -24,19 +24,8 @@ internal sealed class PickupNetwork : IDisposable
         PartOutputs = ["logits", "mask"];
     readonly InferenceSession session;
 
-    internal PickupNetwork(PickupModel model, bool compact = false)
+    internal PickupNetwork(PickupModel model, InferenceDevice device)
     {
-        using var runtime = WindowsRuntime.Resolve();
-        WindowsRuntime.InitializeInference();
-        using SessionOptions options = new()
-        {
-            IntraOpNumThreads = 1,
-            InterOpNumThreads = 1,
-            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
-            EnableCpuMemArena = !compact,
-            LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
-        };
-        options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
         var name = model switch
         {
             PickupModel.Attack => "GuitarPickup",
@@ -49,11 +38,7 @@ internal sealed class PickupNetwork : IDisposable
             PickupModel.Confidence => "GuitarConfidence",
             _ => throw new ArgumentOutOfRangeException(nameof(model)),
         };
-        using var resource = typeof(PickupNetwork).Assembly.GetManifestResourceStream(name)
-            ?? throw new InvalidDataException("缺少本地识谱模型。");
-        var bytes = GC.AllocateUninitializedArray<byte>(checked((int)resource.Length));
-        resource.ReadExactly(bytes);
-        session = new InferenceSession(bytes, options);
+        session = device.Open(name);
     }
 
     public void Dispose() => session.Dispose();
@@ -62,16 +47,37 @@ internal sealed class PickupNetwork : IDisposable
 
     // Without stem separation the context head is a better primary
     // detector. The technique pass supplies both a vote and pitch movement.
-    internal static PluckConsensus Direct(GuitarStems audio, IProgress<int>? progress, CancellationToken cancel)
+    internal static PluckConsensus Direct(
+        InferenceDevice device,
+        GuitarStems audio,
+        IProgress<int>? progress,
+        CancellationToken cancel,
+        bool checkAttacks = false
+    )
     {
-        using var context = new PickupNetwork(PickupModel.Context, true);
-        using var technique = new PickupNetwork(PickupModel.Technique, true);
-        int workers = Math.Clamp(Environment.ProcessorCount / 2, 1, GuitarSeparator.CompactMemory ? 2 : 4);
-        Run(audio, [(PitchView.Original, [context, technique])], workers, progress, cancel);
-        return new PluckConsensus(context.Maps, technique.Maps, true, technique.Maps);
+        using var context = new PickupNetwork(PickupModel.Context, device);
+        using var technique = new PickupNetwork(PickupModel.Technique, device);
+        using var attack = checkAttacks ? new PickupNetwork(PickupModel.Attack, device) : null;
+        PickupNetwork[] models = attack == null ? [context, technique] : [context, technique, attack];
+        List<(PitchView Source, PickupNetwork[] Models)> jobs = [(PitchView.Original, models)];
+        bool review = checkAttacks && audio.CenterCheck != null && audio.Side.Count > 0;
+        if (review)
+            jobs.Add((PitchView.Side, [technique]));
+        Run(audio, jobs, progress, cancel);
+        // The difference channel may confirm a weak selected-channel
+        // onset under bass. Do not include it in the normal pitch votes.
+        technique.Maps.Remove(PitchView.Side, out var side);
+        if (review)
+            audio.Side.Clear();
+        return new PluckConsensus(context.Maps, technique.Maps, true, technique.Maps)
+        {
+            BackgroundAttack = attack?.Maps[PitchView.Original],
+            BackgroundSide = side,
+        };
     }
 
     internal static PluckConsensus Analyze(
+        InferenceDevice device,
         GuitarStems audio,
         bool stereo,
         bool solo,
@@ -80,9 +86,9 @@ internal sealed class PickupNetwork : IDisposable
         CancellationToken cancel
     )
     {
-        using var attack = new PickupNetwork(PickupModel.Attack);
-        using var technique = new PickupNetwork(PickupModel.Technique);
-        using var context = professional ? new PickupNetwork(PickupModel.Context) : null;
+        using var attack = new PickupNetwork(PickupModel.Attack, device);
+        using var technique = new PickupNetwork(PickupModel.Technique, device);
+        using var context = professional ? new PickupNetwork(PickupModel.Context, device) : null;
         List<(PitchView Source, PickupNetwork[] Models)> jobs = [];
         if (context == null)
             jobs.Add((solo ? PitchView.Original : PitchView.Combined, [attack, technique]));
@@ -97,68 +103,52 @@ internal sealed class PickupNetwork : IDisposable
             if (stereo && audio.HasInstrumentWidth)
                 jobs.Add((PitchView.Side, [attack]));
         }
-        int workers = Math.Clamp(Environment.ProcessorCount / 2, 1, GuitarSeparator.CompactMemory ? 3 : 6);
-        Run(audio, jobs, workers, progress, cancel);
+        Run(audio, jobs, progress, cancel);
         return new PluckConsensus(attack.Maps, context?.Maps, solo, technique.Maps);
     }
 
     static void ConfirmParts(
         PartEvidence parts,
         PluckConsensus consensus,
-        int workers,
+        InferenceDevice device,
         IProgress<int>? progress,
         CancellationToken cancel
     )
     {
-        using var model = new PickupNetwork(PickupModel.Confidence, GuitarSeparator.CompactMemory);
+        using var model = new PickupNetwork(PickupModel.Confidence, device);
         int blocks = (parts.Stage.Frames + Valid - 1) / Valid;
-        int next = -1,
-            done = 0;
-        void Analyze(int _)
-        {
-            var tensor = new float[PartSupport.Inputs * PartSupport.Plane];
-            var logits = new float[PartSupport.Outputs * PartSupport.Plane];
-            using var input = OrtValue.CreateTensorValueFromMemory<float>(
-                tensor,
-                [1, PartSupport.Inputs, Frames, PluckMap.Pitches]
-            );
-            using var output = OrtValue.CreateTensorValueFromMemory<float>(
-                logits,
-                [1, PartSupport.Outputs, Frames, PluckMap.Pitches]
-            );
-            using var options = new RunOptions();
-            OrtValue[] x = [input],
-                y = [output];
-            string[] names = ["evidence"];
-            while (true)
-            {
-                int i = Interlocked.Increment(ref next);
-                if (i >= blocks)
-                    break;
-                cancel.ThrowIfCancellationRequested();
-                int first = i * Valid;
-                PartSupport.Gather(parts, consensus, first, tensor);
-                model.session.Run(options, names, x, Outputs, y);
-                parts.Support!.Append(first, logits);
-                lock (parts)
-                {
-                    if ((++done & 7) == 0 || done == blocks)
-                        progress?.Report(90 + 10 * done / blocks);
-                }
-            }
-        }
-        Parallel.For(
-            0,
-            Math.Min(workers, blocks),
-            new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = workers },
-            Analyze
+        var tensor = new float[PartSupport.Inputs * PartSupport.Plane];
+        var logits = new float[PartSupport.Outputs * PartSupport.Plane];
+        using var input = OrtValue.CreateTensorValueFromMemory<float>(
+            tensor,
+            [1, PartSupport.Inputs, Frames, PluckMap.Pitches]
         );
+        using var output = OrtValue.CreateTensorValueFromMemory<float>(
+            logits,
+            [1, PartSupport.Outputs, Frames, PluckMap.Pitches]
+        );
+        using var options = new RunOptions();
+        OrtValue[] x = [input],
+            y = [output];
+        string[] names = ["evidence"];
+        for (int i = 0; i < blocks; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            int first = i * Valid;
+            PartSupport.Gather(parts, consensus, first, tensor);
+            model.session.Run(options, names, x, Outputs, y);
+            parts.Support!.Append(first, logits);
+            int done = i + 1;
+            if ((done & 7) == 0 || done == blocks)
+                progress?.Report(90 + 10 * done / blocks);
+        }
     }
 
     // Run one 4-channel observation of the isolated instrument, then reuse
     // that spectrum in a second network. The ten channels are two stereo
     // views (including and excluding effects), plus the original mono mix.
     internal static PartEvidence AnalyzeParts(
+        InferenceDevice device,
         GuitarStems audio,
         PluckConsensus consensus,
         bool solo,
@@ -168,21 +158,17 @@ internal sealed class PickupNetwork : IDisposable
     )
     {
         cancel.ThrowIfCancellationRequested();
-        using var model = new PickupNetwork(PickupModel.Parts);
-        using var stage = solo ? null : new PickupNetwork(PickupModel.Stage);
-        using var recovery = solo ? null : new PickupNetwork(PickupModel.Recovery, GuitarSeparator.CompactMemory);
+        using var model = new PickupNetwork(PickupModel.Parts, device);
+        using var stage = solo ? null : new PickupNetwork(PickupModel.Stage, device);
+        using var recovery = solo ? null : new PickupNetwork(PickupModel.Recovery, device);
         int total = (audio.Preview.Samples + 440) / 441;
         var parts = new PartEvidence(new PartMap(total, true), solo ? null : new PartMap(total, true))
         {
-            Pan = !solo && audio.HasInstrumentWidth ? new PartPan(total) : null,
+            Pan = !solo && (audio.HasInstrumentWidth || audio.HasNarrowImage) ? new PartPan(total) : null,
             Recovery = solo ? null : new PluckMap(total),
             Support = solo ? null : new PartSupport(total),
         };
         int blocks = (total + Valid - 1) / Valid;
-        int workers = Math.Clamp(Environment.ProcessorCount / 2, 1, GuitarSeparator.CompactMemory ? 2 : 5);
-        int next = -1,
-            done = 0;
-        void Analyze(int id)
         {
             var features = new PickupFeatures();
             const int channel = Bins * Frames;
@@ -225,11 +211,8 @@ internal sealed class PickupNetwork : IDisposable
             OrtValue[] combined = full == null ? [] : [full];
             OrtValue[] separated = views == null ? [] : [views],
                 recovered = picks == null ? [] : [picks];
-            while (true)
+            for (int i = 0; i < blocks; i++)
             {
-                int i = Interlocked.Increment(ref next);
-                if (i >= blocks)
-                    break;
                 cancel.ThrowIfCancellationRequested();
                 int start = i * Valid;
                 var left = solo ? PitchView.Original : PitchView.Left;
@@ -259,30 +242,14 @@ internal sealed class PickupNetwork : IDisposable
                     recovery.session.Run(options, Inputs, separated, Outputs, recovered);
                     parts.Recovery!.Append(start, logits);
                 }
-                lock (parts)
-                {
-                    int prior = 100 * done / blocks;
-                    if (100 * ++done / blocks > prior)
-                        progress?.Report((solo ? 100 : 90) * done / blocks);
-                }
+                int totalProgress = solo ? 100 : 90;
+                int percent = totalProgress * (i + 1) / blocks;
+                if (percent > totalProgress * i / blocks)
+                    progress?.Report(percent);
             }
         }
-        try
-        {
-            Parallel.For(
-                0,
-                Math.Min(workers, blocks),
-                new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = workers },
-                Analyze
-            );
-            if (parts.Support != null)
-                ConfirmParts(parts, consensus, workers, progress, cancel);
-        }
-        catch (AggregateException ex)
-        {
-            cancel.ThrowIfCancellationRequested();
-            throw new InvalidDataException("吉他声部分析失败。请尝试标准识谱。", ex);
-        }
+        if (parts.Support != null)
+            ConfirmParts(parts, consensus, device, progress, cancel);
         bool checkingPair = false;
         IProgress<int>? Review(GuitarPart part)
         {
@@ -299,15 +266,14 @@ internal sealed class PickupNetwork : IDisposable
         }
         return parts with
         {
-            Track = (clip, part, token) => TrackNotes(clip, audio, workers, Review(part), token),
+            Track = (clip, part, token) => TrackNotes(clip, audio, device, Review(part), token),
             Check = (lead, rhythm, token) =>
             {
                 checkingPair = true;
-                using var check = new PickupNetwork(PickupModel.Technique);
+                using var check = new PickupNetwork(PickupModel.Technique, device);
                 Run(
                     audio,
                     [(PitchView.Left, [check]), (PitchView.Right, [check])],
-                    workers,
                     new GuitarSeparator.Stage(review, 0, 40),
                     token,
                     [lead, rhythm]
@@ -322,24 +288,22 @@ internal sealed class PickupNetwork : IDisposable
     static PitchField TrackNotes(
         GuitarPreview clip,
         GuitarStems audio,
-        int workers,
+        InferenceDevice device,
         IProgress<int>? progress,
         CancellationToken token
     )
     {
         var field = new PitchField((clip.Samples + 440) / 441);
-        using var tracker = new PickupNetwork(PickupModel.Tracking);
-        Run(audio, [(PitchView.Center, [tracker])], workers, progress, token, [clip], field);
+        using var tracker = new PickupNetwork(PickupModel.Tracking, device);
+        Run(audio, [(PitchView.Center, [tracker])], progress, token, [clip], field);
         return field;
     }
 
-    // Parallelize independent windows, never individual operators. Process
-    // all heads on a source window before reusing its spectrum. Workers own
-    // their scratch tensors and write disjoint intervals of the byte maps.
+    // Reuse the input tensors and one spectrum across all heads in a
+    // window. A DirectML session supports a single caller at a time.
     internal static void Run(
         GuitarStems audio,
         List<(PitchView Source, PickupNetwork[] Models)> jobs,
-        int workers,
         IProgress<int>? progress,
         CancellationToken cancel,
         GuitarPreview[]? parts = null,
@@ -354,60 +318,36 @@ internal sealed class PickupNetwork : IDisposable
             foreach (var model in models)
                 model.Maps.Add(source, new PluckMap(total));
         int work = blocks * jobs.Sum(j => j.Models.Length);
-        int next = -1,
-            done = 0,
+        int done = 0,
             last = -1;
-        void Worker(int id)
-        {
-            var features = new PickupFeatures();
-            var logits = new float[heads * Frames * PluckMap.Pitches];
-            using var a = OrtValue.CreateTensorValueFromMemory<float>(features.Spectrum, [1, 2, Frames, Bins]);
-            using var b = OrtValue.CreateTensorValueFromMemory<float>(logits, [1, heads, Frames, PluckMap.Pitches]);
-            OrtValue[] input = [a],
-                output = [b];
-            using var options = new RunOptions();
-            while (true)
-            {
-                int index = Interlocked.Increment(ref next);
-                if (index >= blocks * jobs.Count)
-                    break;
-                cancel.ThrowIfCancellationRequested();
-                int frame = index % blocks * Valid;
-                var (source, models) = jobs[index / blocks];
-                if (features.Prepare(audio, source, frame, cancel, part: parts?[index / blocks]))
-                    foreach (var model in models)
-                    {
-                        cancel.ThrowIfCancellationRequested();
-                        model.session.Run(options, Inputs, input, Outputs, output);
-                        if (field == null)
-                            model.Maps[source].Append(frame, logits);
-                        else
-                            field.Append(frame, logits);
-                    }
-                if (progress == null)
-                    continue;
-                lock (jobs)
-                {
-                    done += models.Length;
-                    int percent = done * 100 / work;
-                    if (percent > last)
-                        progress.Report(last = percent);
-                }
-            }
-        }
-        try
-        {
-            Parallel.For(
-                0,
-                Math.Min(workers, blocks * jobs.Count),
-                new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = workers },
-                Worker
-            );
-        }
-        catch (AggregateException ex)
+        var features = new PickupFeatures();
+        var logits = new float[heads * Frames * PluckMap.Pitches];
+        using var a = OrtValue.CreateTensorValueFromMemory<float>(features.Spectrum, [1, 2, Frames, Bins]);
+        using var b = OrtValue.CreateTensorValueFromMemory<float>(logits, [1, heads, Frames, PluckMap.Pitches]);
+        OrtValue[] input = [a],
+            output = [b];
+        using var options = new RunOptions();
+        for (int index = 0; index < blocks * jobs.Count; index++)
         {
             cancel.ThrowIfCancellationRequested();
-            throw new InvalidDataException("拨弦分析失败。请尝试快速识谱。", ex);
+            int frame = index % blocks * Valid;
+            var (source, models) = jobs[index / blocks];
+            if (features.Prepare(audio, source, frame, cancel, part: parts?[index / blocks]))
+                foreach (var model in models)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    model.session.Run(options, Inputs, input, Outputs, output);
+                    if (field == null)
+                        model.Maps[source].Append(frame, logits);
+                    else
+                        field.Append(frame, logits);
+                }
+            if (progress == null)
+                continue;
+            done += models.Length;
+            int percent = done * 100 / work;
+            if (percent > last)
+                progress.Report(last = percent);
         }
     }
 }

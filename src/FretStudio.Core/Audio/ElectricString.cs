@@ -162,15 +162,38 @@ internal struct ElectricString
             int j = index + Width + Detuned + k;
             float from = source[j] * (1f / 255);
             float to = source[j + Stride] * (1f / 255);
-            // The top band of a clean DI can be almost silent. Preserve
-            // that contrast with a brighter cabinet or a strummed chord.
-            static float Energy(float sample) => sample * sample * Math.Clamp(6.25f * sample - .62f, .18f, 1.48f);
-            float value = k == Bands - 1 ? Energy(from) : from * from;
-            float change = (k == Bands - 1 ? Energy(to) : to * to) - value;
+            float value = Texture(from, k, next);
+            float change = Texture(to, k, next + 1) - value;
             float gain = .5f * Filters[k].Level;
             noise[k].Level = gain * (value + u * change);
             noise[k].Delta = gain * change * (float)step;
         }
+    }
+
+    // The six residual bands are measured across the whole chord. A
+    // cymbal leaking into a long sustain must not turn into a new pick
+    // on *every* string. Retain the short, bright contact at the attack
+    // and a much quieter, bounded cabinet floor while the string rings.
+    // Use the control's position so seeking doesn't restart the contact.
+    readonly float Texture(float level, int band, int point)
+    {
+        float energy = level * level;
+        if (band < 3)
+            return energy;
+        float pick = Math.Clamp(1 - (float)(point / Math.Max(1e-12, step * (.072 * Player.Rate))), 0, 1);
+        float limit = band switch
+        {
+            3 => .24f,
+            4 => .14f,
+            _ => .075f,
+        };
+        float floor = band switch
+        {
+            3 => .50f,
+            4 => .32f,
+            _ => .16f,
+        };
+        return Math.Min(energy, limit) * (floor + (1 - floor) * pick * pick);
     }
 
     float Friction()

@@ -10,6 +10,7 @@ internal sealed class NotePath(PartialSpectrum signal, PitchField field)
     const int Radius = 20,
         Width = 2 * Radius + 1;
     const int Hz = PluckMap.Hz;
+    internal const int InitialFrames = 5 * Hz;
     readonly byte[] back = new byte[Width * 256];
     readonly float[] fine = new float[Width * 256];
     static readonly float[] Table = Enumerable
@@ -19,7 +20,7 @@ internal sealed class NotePath(PartialSpectrum signal, PitchField field)
 
     internal static int Start(Detection n) => (int)Math.Round(Hz * n.Time);
 
-    internal static int Steps(Detection n) => Math.Clamp((int)Math.Round(Hz * n.Duration), 2, 250);
+    internal static int Steps(Detection n) => Math.Clamp((int)Math.Round(Hz * n.Duration), 2, InitialFrames);
 
     internal static int Bin(int pitch) => (pitch - 40) * 5 + 2;
 

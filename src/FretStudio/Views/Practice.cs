@@ -230,6 +230,7 @@ internal sealed partial class MainWindow
             previewTone = tone;
             previewUntil = Environment.TickCount64 + 1400;
             UpdateMotion(Engine!.State, displayedPass);
+            board.Expression(null, 0);
             ShowTones([tone]);
             Hear([tone]);
         }

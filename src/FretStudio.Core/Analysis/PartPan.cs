@@ -4,7 +4,7 @@ namespace FretStudio.Analysis;
 // A lead crossing below an arpeggio can stay at the same microphone.
 // Absolute left/right has no preferred role. Mono and diffuse stages
 // return a zero score and leave the other detectors alone.
-internal sealed class PartPan(int frames)
+internal sealed partial class PartPan(int frames)
 {
     const int Half = 32,
         Count = 2 * Half + 1,

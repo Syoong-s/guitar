@@ -147,7 +147,7 @@ internal static class MusicXml
             if (notes.Count == 0)
                 continue;
             var bars = Fingering.Arrange(notes, p.Size, p.Capo, minimumBars: p.Bars, cancel: cancel);
-            RestoreTies(notes, bars, p.Size, p.Capo, p.Bends, staff);
+            RestoreTies(notes, bars, p, staff);
             foreach (var (index, chord) in p.Chords)
                 bars[index].Chord = chord;
             var song = new Score
@@ -179,21 +179,26 @@ internal static class MusicXml
 
     // Arrange clips a written hit at the next attack or bar boundary.
     // Restore sounding lengths from the merged, string-specific ties.
-    static void RestoreTies(
-        List<Attack> attacks,
-        List<Bar> bars,
-        int size,
-        int capo,
-        ImportedBends bends,
-        int staff
-    )
+    static void RestoreTies(List<Attack> attacks, List<Bar> bars, Part part, int staff)
     {
-        var durations = new Dictionary<(int Step, int String, int Pitch), (int Length, short[]? Curve)>();
+        int size = part.Size,
+            capo = part.Capo;
+        var bends = part.Bends;
+        var durations =
+            new Dictionary<(int Step, int String, int Pitch), (double Offset, double Length, short[]? Curve)>();
         foreach (var a in attacks)
             if (a.Preferred is { } t)
             {
                 int length = Math.Min(128, a.Length);
-                durations[(a.Step, t.String, a.Pitch)] = (length, bends.Curve(staff, a.Step, t.String, length));
+                var (offset, release) = part.Timing.GetValueOrDefault((staff, a.Step, t.String));
+                double played = length + release - offset;
+                if (played is <= 0 or > 128)
+                    (offset, played) = (0, length);
+                durations[(a.Step, t.String, a.Pitch)] = (
+                    offset,
+                    played,
+                    bends.Curve(staff, a.Step, t.String, length)
+                );
             }
         if (durations.Count == 0)
             return;
@@ -203,21 +208,21 @@ internal static class MusicXml
             for (int j = 0; j < hits.Count; j++)
             {
                 var h = hits[j];
-                (int Length, short[]? Curve) Detail(Tone t) =>
+                (double Offset, double Length, short[]? Curve) Detail(Tone t) =>
                     durations.TryGetValue((i * size + h.Step, t.String, t.Pitch(capo)), out var info)
                         ? info
-                        : (h.Length, null);
-                if (h.Notes.Any(t => Detail(t).Length != h.Length || Detail(t).Curve != null))
+                        : (0, h.Length, null);
+                if (h.Notes.Any(t => Detail(t) != (0d, (double)h.Length, null)))
                     hits[j] = h with
                     {
                         Performance = h
                             .Notes.Select(t =>
                             {
-                                var (duration, curve) = Detail(t);
-                                return new PlayedTone(t.String, 0, duration, h.Velocity).WithCurve(
-                                    curve,
-                                    bends.IsSlide(staff, i * size + h.Step, t.String)
-                                );
+                                var (offset, duration, curve) = Detail(t);
+                                return new PlayedTone(t.String, offset, duration, h.Velocity)
+                                {
+                                    TremoloBar = bends.UsesArm(staff, i * size + h.Step, t.String),
+                                }.WithCurve(curve, bends.IsSlide(staff, i * size + h.Step, t.String));
                             })
                             .ToArray(),
                     };
@@ -235,6 +240,7 @@ internal static class MusicXml
         public string Label = "";
         public GuitarSound Sound;
         public readonly ImportedBends Bends = new();
+        public readonly Dictionary<(int Staff, int Step, int String), (double Offset, double Release)> Timing = [];
         readonly Dictionary<(int Staff, string Voice, int Midi, int String), int> ties = [];
         public bool HasTab;
         public int Capo,
@@ -245,6 +251,17 @@ internal static class MusicXml
         double divisions = 1;
         int transpose;
         bool standard = true;
+
+        double TimingOffset(XAttribute? attribute, double min, double max)
+        {
+            if (
+                attribute == null
+                || !double.TryParse(attribute.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
+            )
+                return 0;
+            double steps = d * 4 / divisions;
+            return steps >= min && steps <= max ? steps : 0;
+        }
 
         public bool Measure(XElement measure)
         {
@@ -396,20 +413,27 @@ internal static class MusicXml
                     index = attacks.Count;
                     attacks.Add(new(absolute, length, midi, Preferred: preferred));
                 }
-                if (Tie("start"))
+                bool tieOut = Tie("start");
+                if (tieOut)
                     ties[key] = index;
                 if (preferred is { } finger && tech != null)
                 {
-                    if (absolute == attacks[index].Step)
-                        Bends.ReadSlide(item, staff, absolute, finger.String);
-                    Bends.Include(
-                        tech,
-                        staff,
-                        attacks[index].Step,
-                        finger.String,
-                        absolute - attacks[index].Step,
-                        length
-                    );
+                    int origin = attacks[index].Step;
+                    var place = (staff, origin, finger.String);
+                    if (absolute == origin)
+                    {
+                        double offset = TimingOffset(item.Attribute("attack"), -.49, .49);
+                        if (offset != 0)
+                            Timing[place] = (offset, 0);
+                        Bends.ReadTechnique(item, staff, absolute, finger.String);
+                    }
+                    if (!tieOut)
+                    {
+                        double release = TimingOffset(item.Attribute("release"), -1.49, .5);
+                        if (release != 0)
+                            Timing[place] = (Timing.GetValueOrDefault(place).Offset, release);
+                    }
+                    Bends.Include(tech, staff, origin, finger.String, absolute - origin, length);
                 }
             }
             Bars++;

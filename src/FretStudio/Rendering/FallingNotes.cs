@@ -33,6 +33,7 @@ internal sealed class FallingNotes : FrameworkElement
     // WPF text formatter for each digit of every frame.
     readonly DrawingGroup?[] digits = new DrawingGroup?[25];
     readonly Dictionary<int, DrawingGroup> barNumbers = [];
+    readonly GestureDrawing.Labels techniques = new();
     static readonly Geometry RibbonShape = Shape(new(-.81, 0), new(.81, 0), new(1, 1), new(-1, 1));
 
     DrawingGroup Numeral(string value, bool small = false)
@@ -289,7 +290,15 @@ internal sealed class FallingNotes : FrameworkElement
             for (int i = count - 1; i >= 0; i--)
             {
                 ref readonly var note = ref positions[i];
-                PaintNote(dc, note.Tone, note.Bar, note.Step, note.Due, note.End);
+                PaintNote(
+                    dc,
+                    note.Tone,
+                    note.Bar,
+                    note.Step,
+                    note.Due,
+                    note.End,
+                    performed.Timeline.Guides[note.Index]
+                );
             }
         }
         else
@@ -391,7 +400,15 @@ internal sealed class FallingNotes : FrameworkElement
         }
     }
 
-    void PaintNote(DrawingContext dc, Tone tone, int bar, int step, double start, double end)
+    void PaintNote(
+        DrawingContext dc,
+        Tone tone,
+        int bar,
+        int step,
+        double start,
+        double end,
+        StringGesture? action = null
+    )
     {
         int s = tone.String;
         bool live = start <= 0;
@@ -436,5 +453,23 @@ internal sealed class FallingNotes : FrameworkElement
         dc.DrawRoundedRectangle(S.Color[s], live ? S.Outlines[0] : null, rect, round, round);
         var label = digits[tone.Fret] ??= Numeral(Numbers[tone.Fret]);
         Place(dc, label, x, y);
+        if (action is { Action: not StringAction.Vibrato })
+        {
+            if (spread * k > width + 35)
+                techniques.Draw(dc, new(x, y), s, action.Mark, width * .5, height, ActualWidth, mirror, dpi);
+            else if (tail < y - height - 10)
+                techniques.Draw(
+                    dc,
+                    new(x, y - height * .5 - 10),
+                    s,
+                    action.Mark,
+                    0,
+                    height,
+                    ActualWidth,
+                    mirror,
+                    dpi,
+                    true
+                );
+        }
     }
 }

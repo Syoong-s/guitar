@@ -4,7 +4,9 @@ Basic Pitch
 Copyright 2022–2024 Spotify AB. Apache License, version 2.0.
 https://github.com/spotify/basic-pitch
 The original ICASSP 2022 model nmp.onnx was repacked and its convolution
-tensors reordered for a standalone CPU implementation. See tools/pack-model.py.
+tensors reordered for a standalone CPU implementation. The Windows client
+uses a static-shape DirectML graph built from the same packed weights.
+See tools/pack-model.py and tools/pack-pitch-gpu.py.
 No affiliation with or endorsement by Spotify is implied.
 
 Bravura

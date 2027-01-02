@@ -18,6 +18,7 @@ public readonly record struct Detection(double Time, double Duration, int Pitch,
     internal bool IndependentFundamental { get; init; }
     internal bool Restored { get; init; }
     internal bool Slide { get; init; }
+    internal bool TremoloBar { get; init; }
 
     // Earlier detection frame when the apparent repick may be a continuation.
     internal int? HoldFrom { get; init; }
@@ -41,6 +42,7 @@ public sealed record AnalysisResult(List<Detection> Detections, int Tempo, doubl
 {
     public bool Stereo { get; init; }
     internal bool PitchOnly { get; init; }
+    internal string? GpuName { get; init; }
     internal GuitarReview? Separation { get; init; }
     internal double Threshold =>
         Separation is { Audio: not null } or { Expressive: true }
@@ -165,7 +167,8 @@ public sealed record AnalysisResult(List<Detection> Detections, int Tempo, doubl
         // Use a shared clock, but do not restrict either part to the six
         // strings or the strongest pitch chosen for the combined tab.
         (Attack[] Notes, Dictionary<(int Step, int Pitch), Detection>? Performance) Quantize(
-            IReadOnlyList<Detection> detections
+            IReadOnlyList<Detection> detections,
+            bool separate = false
         )
         {
             static byte[]? Tail(byte[]? samples)
@@ -186,12 +189,23 @@ public sealed record AnalysisResult(List<Detection> Detections, int Tempo, doubl
             double onset = -1;
             int current = 0;
             var slides = playable ? StringSlide.Identify(detections, cancel) : null;
+            var dips = playable ? TremoloBar.Identify(detections, cancel) : null;
             for (int i = 0; i < detections.Count; i++)
             {
                 cancel.ThrowIfCancellationRequested();
                 var d = detections[i];
+                if (playable && Legato.DoublesLanding(detections, i))
+                    continue;
                 bool slide = slides?.Contains(i) == true;
-                if (playable)
+                int shift = playable ? StringGesture.LegatoStep(d.Cents, d.Duration) : 0;
+                if (dips?.Contains(i) == true)
+                {
+                    slide = false;
+                    d = d with { TremoloBar = true };
+                }
+                else if (shift != 0 && d.Pitch + shift > 40 && d.Pitch + shift <= 88)
+                    slide = true;
+                else if (playable)
                     d = StringSlide.Release(detections, i, ref slide);
                 if (slide)
                     d = d with { Slide = true };
@@ -222,7 +236,7 @@ public sealed record AnalysisResult(List<Detection> Detections, int Tempo, doubl
                     performance[(step, d.Pitch)] = d;
                 int low = 0,
                     high = 0;
-                if (playable && d.Cents is { } curve)
+                if (playable && !d.TremoloBar && d.Cents is { } curve)
                 {
                     int below = (int)Math.Round(curve.Min() / 100d);
                     if (slide || below < 0 && d.Pitch + below > 40 && curve.Min() <= -65)
@@ -237,13 +251,20 @@ public sealed record AnalysisResult(List<Detection> Detections, int Tempo, doubl
                         d.Pitch,
                         d.Velocity > 0 ? d.Velocity : (int)Math.Clamp(60 + d.Strength * 53, 42, 116),
                         d.Strength,
-                        Bend: d.Cents?.Any(c => Math.Abs((int)c) >= (playable ? 65 : 75)) == true
+                        Bend: !d.TremoloBar
+                            && (
+                                playable
+                                    ? StringGesture.NeedsFinger(d.Cents, d.Duration)
+                                    : d.Cents?.Any(c => Math.Abs((int)c) >= 75) == true
+                            )
                     )
                     {
                         StringCosts = d.StringCosts,
+                        Foreground = separate && d.Foreground,
                         Time = d.Time,
                         Duration = d.Duration,
                         SlidePath = slide ? d.Cents : null,
+                        LegatoStep = slide ? shift : 0,
                         Layered = parts != null,
                         Restored = parts != null && d.Restored && !d.Foreground,
                         Tail = playable ? Tail(d.Expression) : null,
@@ -444,7 +465,7 @@ public sealed record AnalysisResult(List<Detection> Detections, int Tempo, doubl
         {
             Score Voice(GuitarVoice source, string label)
             {
-                var (notes, details) = Quantize(source.Notes);
+                var (notes, details) = Quantize(source.Notes, true);
                 return Write(
                     label,
                     notes,
@@ -535,12 +556,13 @@ public static class Transcriber
         double secondsHint,
         Action<int>? progress,
         CancellationToken cancel,
-        bool sensitive
+        bool sensitive,
+        IPitchWindow? predictor = null
     )
     {
         if (secondsHint > MaxSeconds + .25)
             throw new InvalidDataException("单次支持 20 分钟以内的音频，请分段导入。");
-        var model = new PitchNetwork();
+        var model = predictor ?? new PitchNetwork();
         var window = new float[PitchNetwork.Samples];
         const int advance = Valid * PitchNetwork.Hop;
         var frames = new List<byte[]>();

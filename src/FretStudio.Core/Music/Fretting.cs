@@ -8,6 +8,14 @@ internal readonly record struct Fretting(int Positions, int Bends)
 
     internal bool Uses(int s) => Fret(s) >= 0;
 
+    // String spacing is fixed, but fret spacing nearly halves by the
+    // octave. Avoid a five-fret stretch by the nut. The extra reach
+    // high on the neck is for two independent fingers, not full grips.
+    internal static int SpanLimit(int first, int fingers = 0, bool bending = false) =>
+        first <= 3 || bending && first < 7 ? 3
+        : first < 7 || bending || fingers > 2 ? 4
+        : 5;
+
     internal Fretting Add(Tone t, bool bend)
     {
         int shift = (t.String - 1) * 5;
@@ -31,7 +39,7 @@ internal readonly record struct Fretting(int Positions, int Bends)
                 continue;
             low = Math.Min(low, fret);
             high = Math.Max(high, fret);
-            if (high - low > (low < 7 ? 4 : 5))
+            if (high - low > SpanLimit(low, fingers, Bends != 0))
                 return false;
             // Reserve a supporting finger for a bend. Two bent strings
             // can share support in a double stop at the same fret.
@@ -62,6 +70,6 @@ internal readonly record struct Fretting(int Positions, int Bends)
             if (!shares && ++fingers > 4)
                 return false;
         }
-        return fingers + support <= 4;
+        return fingers + support <= 4 && high - low <= SpanLimit(low, fingers, bentStrings > 0);
     }
 }

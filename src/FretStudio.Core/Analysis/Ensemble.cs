@@ -62,51 +62,40 @@ internal static class Ensemble
         GuitarStems audio,
         bool stereo,
         IProgress<int>? progress,
-        CancellationToken cancel
+        CancellationToken cancel,
+        IPitchWindow? predictor = null
     )
     {
         PitchView[] views =
             stereo && audio.HasWidth
                 ? [PitchView.Center, PitchView.Left, PitchView.Right, PitchView.Effects, PitchView.Original]
                 : [PitchView.Center, PitchView.Effects, PitchView.Original];
-        var results = new List<Detection>[views.Length];
-        int[] percent = new int[views.Length];
-        Parallel.For(
-            0,
-            views.Length,
-            new ParallelOptions
+        // One model and one scratch window for all perspectives. A DirectML
+        // session must never receive concurrent Run calls.
+        var model = predictor ?? new PitchNetwork();
+        Dictionary<PitchView, List<Detection>> results = [];
+        int last = -1;
+        for (int i = 0; i < views.Length; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var view = views[i];
+            int position = 0;
+            int Read(float[] samples, int offset, int count)
             {
-                CancellationToken = cancel,
-                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4),
-            },
-            i =>
-            {
-                var view = views[i];
-                int position = 0;
-                int Read(float[] samples, int offset, int count)
-                {
-                    int n = audio.Read(view, position, samples.AsSpan(offset, count));
-                    position += n;
-                    return n;
-                }
-                void Update(int p)
-                {
-                    lock (percent)
-                    {
-                        if (p <= percent[i])
-                            return;
-                        int last = percent.Sum() * 40 / (100 * views.Length);
-                        percent[i] = p;
-                        int next = percent.Sum() * 40 / (100 * views.Length);
-                        if (next > last)
-                            progress?.Report(55 + next);
-                    }
-                }
-                results[i] = Transcriber.Detect(Read, audio.Preview.Seconds, Update, cancel, true).Events;
-                Update(100);
+                int n = audio.Read(view, position, samples.AsSpan(offset, count));
+                position += n;
+                return n;
             }
-        );
-        return views.Select((v, i) => (v, i)).ToDictionary(p => p.v, p => results[p.i]);
+            void Update(int p)
+            {
+                int next = (100 * i + p) * 40 / (100 * views.Length);
+                if (next > last)
+                    progress?.Report(55 + (last = next));
+            }
+            results[view] = Transcriber.Detect(Read, audio.Preview.Seconds, Update, cancel, true, model).Events;
+            Update(100);
+        }
+        return results;
     }
 
     internal static AnalysisResult Listen(

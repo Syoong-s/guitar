@@ -273,7 +273,7 @@ internal sealed partial class PluckConsensus
         int last = start,
             quiet = 0;
         bool bending = shape?.Peak(start, pitch, 1, 12, Bend) > .71;
-        for (int i = start + 1; i < Math.Min(start + 250, primary.Frames); i++)
+        for (int i = start + 1; i < Math.Min(start + NotePath.InitialFrames, primary.Frames); i++)
         {
             double active = Math.Max(primary.Read(i, pitch, Ring), expert?.Read(i, pitch, Ring) ?? 0);
             if (broad != null && n.InGuitar < .8)
@@ -326,6 +326,24 @@ internal sealed partial class PluckConsensus
         return sounding > .72 || gap < .24 || rise < 1;
     }
 
+    // In quick mode the attack head is used only to check interruptions
+    // in background effects. Do not count it as an extra vote everywhere.
+    internal PluckMap? BackgroundAttack { private get; init; }
+    internal PluckMap? BackgroundSide { private get; init; }
+
+    internal NonGuitarRegions Background(GuitarStems audio, CancellationToken cancel, PluckConsensus? mix = null) =>
+        NonGuitarRegions.Find(
+            audio,
+            primary,
+            contour,
+            expert,
+            !solo,
+            cancel,
+            solo ? BackgroundAttack : mix?.primary ?? original,
+            mix?.contour ?? mixContour,
+            BackgroundSide
+        );
+
     internal AnalysisResult Decode(
         GuitarStems audio,
         bool stereo,
@@ -334,10 +352,20 @@ internal sealed partial class PluckConsensus
         List<Detection> rescue,
         CancellationToken cancel,
         PartEvidence? parts = null,
-        IProgress<int>? progress = null
+        IProgress<int>? progress = null,
+        NonGuitarRegions? exclusions = null
     )
     {
+        var quiet = exclusions ?? Background(audio, cancel);
+        if (quiet.CoversRecording)
+            throw new InvalidDataException("检测到持续的背景声，未确认吉他拨弦。请换一段吉他演奏更清晰的录音。");
         var proposals = Locate(cancel, parts);
+        if (!quiet.Empty)
+        {
+            proposals.RemoveAll(p => quiet.Rejects(p.Time));
+            quiet.Filter(guide);
+            quiet.Filter(rescue);
+        }
         var bends = parts == null ? null : new BendTracker(parts);
         var pulse = Pulse.Find(proposals, cancel);
         var basic = new Guide(guide);
@@ -471,9 +499,33 @@ internal sealed partial class PluckConsensus
             if (released < length)
                 hits[i] = note with { Duration = released / (double)Hz };
         }
-        bool duet = parts?.Overlaps(hits, audio.DryInstrument || solo && !audio.HasInstrumentWidth) == true;
+        quiet.Filter(hits);
+        bool parallel =
+            stereo && !solo && parts is { Pan: { } pan, Track: not null } && pan.FindIntervals(hits, parts, cancel);
+        // For a nearly centered recording keep the original mono rules
+        // unless many distinct pairs agree on both players' locations.
+        if (!parallel && !audio.HasInstrumentWidth && parts?.Pan != null)
+            parts = parts with { Pan = null };
+        bool duet =
+            parallel || parts?.Overlaps(hits, audio.DryInstrument || solo && !audio.HasInstrumentWidth) == true;
+        // A clip cut out of a harmonised solo can contain two guitars
+        // without a single independently classified "lead" entrance.
+        // Probe the unsplit stereo guitar only after enough simultaneous
+        // attacks. Dry recordings keep the stricter overlap test.
+        HarmonyLine? harmony = null;
+        if (
+            !duet
+            && !solo
+            && stereo
+            && !audio.DryInstrument
+            && audio.HasInstrumentWidth
+            && parts is { Track: not null, Isolated: not null }
+        )
+            duet = PartSeparator.Overdub(audio.Preview, parts, hits, cancel, out harmony);
         if (parts != null && !duet)
             ReviewOctaves(hits, parts, guide, cancel);
+        quiet.RestorePicks(hits, cancel);
+        quiet.Filter(hits);
         var strongNotes = hits.Where(n => n.Strength >= NoteFusion.Floor).ToArray();
         if (strongNotes.Length == 0)
             throw new InvalidDataException("没有找到可信的吉他拨弦。请尝试其他识谱模式或换一段录音。");
@@ -495,6 +547,11 @@ internal sealed partial class PluckConsensus
         GuitarPair? pair = null;
         PartSeparator? separator = null;
         GuitarPreview? preview = solo ? null : audio.Preview;
+        if (preview != null)
+        {
+            quiet.RestorePartials(audio, strongNotes, cancel);
+            quiet.Suppress(preview);
+        }
         if (parts != null && duet)
         {
             var sourceAudio = audio.Preview;
@@ -503,6 +560,7 @@ internal sealed partial class PluckConsensus
                 sourceAudio = new GuitarPreview();
                 foreach (var chunk in audio.Original)
                     sourceAudio.Append(chunk, chunk);
+                quiet.Suppress(sourceAudio);
                 preview = sourceAudio;
             }
             // Everything after blending reads the preview and the onset
@@ -513,7 +571,7 @@ internal sealed partial class PluckConsensus
             audio.Effects.Clear();
             progress?.Report(94);
             separator = new PartSeparator();
-            pair = SplitVoices(hits, sourceAudio, audio, parts, separator, bends!, cancel);
+            pair = SplitVoices(hits, sourceAudio, audio, parts, separator, bends!, cancel, harmony);
             if (pair != null)
             {
                 preview = sourceAudio;
@@ -539,9 +597,11 @@ internal sealed partial class PluckConsensus
                 solo,
                 cancel,
                 pair: pair,
-                sources: new StringReview.ReleaseMaps(primary, expert, contour, echoes),
+                sources: new StringReview.ReleaseMaps(primary, expert, contour, echoes, quiet),
                 recording: audio
             );
+            if (pair != null)
+                separator!.Harmony?.Combine(hits, pair, cancel);
             strongNotes = hits.Where(n => n.Strength >= NoteFusion.Floor).ToArray();
         }
         if (pair != null && parts?.Track != null)
@@ -550,10 +610,46 @@ internal sealed partial class PluckConsensus
             // Remove common leakage only for listening and the final tone
             // fit. The separator never sees the resulting tab or its notes.
             separator!.Refine(cancel);
+            if (pair.Lead.Notes is List<Detection> melody)
+                Legato.Join(melody, pair.Lead.Audio, cancel, new Legato.Arrangement(hits, pair.Rhythm.Notes));
             pair = FitVoices(pair, cancel);
+            // Compare levels only after fitting the actual stems. Before
+            // this point both voices may still carry the mix velocity.
+            if (pair.Lead.Notes is List<Detection> first && pair.Rhythm.Notes is List<Detection> second)
+                parts.Pan?.RemoveEchoes(first, second, cancel);
+            if (pair.Lead.Notes is List<Detection> revised)
+                StringReview.RejectBleed(revised, pair.Rhythm.Notes, parts, cancel);
             pair = VoiceOctaves.Resolve(hits, pair, cancel);
             pair = VoiceEntries.Resolve(hits, pair, cancel);
+            StringReview.PreserveLead(hits, pair.Lead.Notes, cancel);
+            strongNotes = hits.Where(n => n.Strength >= NoteFusion.Floor).ToArray();
         }
+        if (!quiet.Empty)
+        {
+            // Voice recovery and the second stereo pass have independent
+            // maps. They must not restore a rejected attack or FFT tail.
+            if (pair != null)
+            {
+                quiet.Suppress(pair.Lead.Audio);
+                var melody = pair.Lead.Notes.ToList();
+                var chords = pair.Rhythm.Notes.ToList();
+                quiet.Filter(melody);
+                quiet.Filter(chords);
+                pair =
+                    melody.Count == 0 || chords.Count == 0
+                        ? null
+                        : new(pair.Lead with { Notes = melody }, pair.Rhythm with { Notes = chords });
+            }
+            quiet.Filter(hits);
+            quiet.Filter(extras);
+            strongNotes = hits.Where(n => n.Strength >= NoteFusion.Floor).ToArray();
+            if (strongNotes.Length == 0)
+                throw new InvalidDataException("没有找到可信的吉他拨弦。请尝试其他识谱模式或换一段录音。");
+        }
+        // Retain all moving overtones during pitch and voice analysis.
+        // Clean up overlapping bell tones only on the listening stems.
+        if (preview != null)
+            quiet.ReduceRinging(preview, pair?.Lead.Audio, strongNotes, primary, contour, cancel);
         int articulated = strongNotes.Count(n => n.Cents?.Any(c => Math.Abs((int)c) >= 35) == true);
         return Ensemble.Align(
             new(hits, bpm, audio.Preview.Seconds) { Stereo = stereo },

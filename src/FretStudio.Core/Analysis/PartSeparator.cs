@@ -248,6 +248,22 @@ internal sealed class PartSeparator
     }
 
     internal StageDirection? Direction { get; private set; }
+    internal HarmonyLine? Harmony { get; private set; }
+    internal SoloLine? Solo { get; private set; }
+
+    internal static bool Overdub(
+        GuitarPreview source,
+        PartEvidence parts,
+        IReadOnlyList<Detection> hits,
+        CancellationToken cancel,
+        out HarmonyLine? harmony
+    )
+    {
+        PartialSpectrum? signal = null;
+        PartialSpectrum Spectrum() => signal ??= new PartialSpectrum(source, cancel);
+        harmony = HarmonyLine.Probe(parts, Spectrum, cancel);
+        return harmony != null || SoloLine.OverChords(parts, hits, Spectrum, cancel);
+    }
 
     // Two close sources can have too little stereo energy to justify
     // a full pitch-by-pitch panning model. Skip the direction scan for
@@ -277,12 +293,21 @@ internal sealed class PartSeparator
         GuitarPreview source,
         PartEvidence parts,
         CancellationToken cancel,
-        PickDirection? image = null
+        PickDirection? image = null,
+        HarmonyLine? harmony = null
     )
     {
         cancel.ThrowIfCancellationRequested();
         pending = null;
         Direction = null;
+        Harmony = null;
+        Solo = null;
+        if (parts.Track != null && parts.Isolated != null)
+        {
+            var signal = new PartialSpectrum(source, cancel);
+            Harmony = harmony ?? HarmonyLine.Find(parts, signal, cancel);
+            Solo = SoloLine.Find(parts, signal, Harmony, cancel);
+        }
         var lead = new GuitarPreview();
         foreach (var chunk in source.Left)
             lead.Append(new short[chunk.Length], new short[chunk.Length]);
@@ -328,6 +353,11 @@ internal sealed class PartSeparator
                 next.Imag[k] = samples[2 * i + 1] * Window[i];
             }
             next.Analyze(t, parts, bias, scan);
+            if (scan == null)
+            {
+                Harmony?.Guide(t, next.Mask, Size);
+                Solo?.Guide(t, next.Mask, Size);
+            }
         }
 
         if (!playback && count > 5 * StageDirection.Block && (parts.Pan != null || HasStereo(source)))
@@ -347,6 +377,8 @@ internal sealed class PartSeparator
                 },
                 cancel
             );
+            if (parts.Pan?.Intervals is { } positions)
+                Direction.Align(positions);
         }
         var ring = new Frame[Math.Min(Capacity, count + 4)];
         for (int t = -2; t < count + 2 + Radius; t++)

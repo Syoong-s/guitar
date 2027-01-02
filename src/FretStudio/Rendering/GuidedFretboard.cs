@@ -44,6 +44,7 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         audition;
     DrawingGroup? neck,
         strings,
+        legend,
         posts,
         captions,
         ticks;
@@ -325,6 +326,11 @@ internal sealed partial class GuidedFretboard : FrameworkElement
         using (var dc = strings.Open())
             PaintStrings(dc);
         strings.Freeze();
+        legend = new DrawingGroup();
+        using (var dc = legend.Open())
+            PaintLegend(dc);
+        legend.Freeze();
+        motionCue = null;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -356,7 +362,11 @@ internal sealed partial class GuidedFretboard : FrameworkElement
             PaintPosts(dc);
         dc.DrawDrawing(strings);
         if (header > 0)
+        {
             PaintPulse(dc);
+            if (!PaintGesture(dc))
+                dc.DrawDrawing(legend);
+        }
         if (hover is Tone over && OnNeck(over))
             dc.DrawEllipse(Hover, S.Outlines[0], Center(over), radius, radius);
         if (audition is Tone picked)

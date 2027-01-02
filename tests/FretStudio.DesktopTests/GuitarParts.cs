@@ -184,6 +184,14 @@ internal static partial class Program
     static void GuitarParts(string path, bool device)
     {
         HarmonicTips();
+        Span<(double Left, double Right)> route = [(200, 355), (0, 45), (158, 176), (106, 120)];
+        Check(
+            GestureDrawing.Labels.Fit(148, 54, 520, route) == 52,
+            "the label clears both the slide and the next two dots"
+        );
+        Span<(double Left, double Right)> reverse = [(344, 362), (400, 414), (475, 520), (165, 320)];
+        Check(GestureDrawing.Labels.Fit(318, 54, 520, reverse) == 414, "mirrored label stays on its neck");
+        Check(double.IsNaN(GestureDrawing.Labels.Fit(0, 40, 180, [(0, 90), (110, 169)])), "no badge over a note");
         Check(
             ScoreView.BendHint(3, [0, 0, 0, 0, 190, 200, 0, 0, 200, 200]) is { } turn
                 && turn.Contains("延迟推弦")

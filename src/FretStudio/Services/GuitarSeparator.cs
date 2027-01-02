@@ -5,7 +5,7 @@ using NAudio.Wave.SampleProviders;
 namespace FretStudio.Services;
 
 // A session lives only during one separation. The practice player loads
-// no inference runtime. Quick imports use only the small CPU models.
+// no inference runtime. Quick imports skip the large separator.
 internal sealed class GuitarSeparator : IDisposable
 {
     static readonly string[] Inputs = ["mix", "spectrum"],
@@ -14,68 +14,10 @@ internal sealed class GuitarSeparator : IDisposable
     // A canceled DirectML initialization may still be unwinding when the
     // next import starts. Never let two native sessions compete for memory.
     static readonly SemaphoreSlim ImportSlot = new(1, 1);
-    InferenceSession? session;
-    internal bool Accelerated { get; private set; }
+    readonly InferenceSession session;
     bool direct;
 
-    // When a GPU retry is unwinding, its allocations can still overlap the
-    // CPU session. The unchanged graph uses smaller CPU temporaries than
-    // the optimized one. Prefer that path on smaller machines as well.
-    internal static bool CompactMemory =>
-        GC.GetGCMemoryInfo().TotalAvailableMemoryBytes is > 0 and <= 12L * 1024 * 1024 * 1024;
-
-    static InferenceSession Open(bool gpu, bool retry = false)
-    {
-        using var runtime = WindowsRuntime.Resolve();
-        WindowsRuntime.InitializeInference();
-        using SessionOptions options = new()
-        {
-            IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8),
-            InterOpNumThreads = 1,
-            EnableMemoryPattern = false,
-            GraphOptimizationLevel =
-                !gpu && (retry || CompactMemory)
-                    ? GraphOptimizationLevel.ORT_DISABLE_ALL
-                    : GraphOptimizationLevel.ORT_ENABLE_ALL,
-            ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
-            LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
-        };
-        options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
-        if (gpu)
-        {
-            // Fusing the DConv gates on some DirectML drivers produces
-            // plausible-looking but numerically invalid finite samples.
-            options.AddSessionConfigEntry("ep.dml.disable_graph_fusion", "1");
-            options.AppendExecutionProvider_DML(0);
-        }
-        using var resource = typeof(GuitarSeparator).Assembly.GetManifestResourceStream("GuitarSeparation")!;
-        byte[] bytes = GC.AllocateUninitializedArray<byte>(checked((int)resource.Length));
-        resource.ReadExactly(bytes);
-        return new InferenceSession(bytes, options);
-    }
-
-    internal GuitarSeparator(bool preferGpu = true)
-    {
-        if (preferGpu)
-        {
-            try
-            {
-                session = Open(true);
-                Accelerated = true;
-                return;
-            }
-            catch (Exception ex) when (CanRetry(ex)) { }
-        }
-        session = Open(false, preferGpu);
-    }
-
-    static bool CanRetry(Exception ex) =>
-        ex
-            is OnnxRuntimeException
-                or DllNotFoundException
-                or EntryPointNotFoundException
-                or NotSupportedException
-                or InvalidDataException;
+    internal GuitarSeparator(InferenceDevice device) => session = device.Open("GuitarSeparation");
 
     internal void Separate(HybridBlock block, CancellationToken cancel)
     {
@@ -100,48 +42,32 @@ internal sealed class GuitarSeparator : IDisposable
         );
         using var options = new RunOptions();
         using var stop = cancel.Register(() => options.Terminate = true);
-        while (true)
+        cancel.ThrowIfCancellationRequested();
+        try
         {
-            cancel.ThrowIfCancellationRequested();
-            try
+            session.Run(options, Inputs, [mix, spectrum], Outputs, [wave, bands]);
+            block.Decode(cancel);
+            if (!block.Consistent())
             {
-                session!.Run(options, Inputs, [mix, spectrum], Outputs, [wave, bands]);
-                block.Decode(cancel);
-                if (!block.Consistent())
+                // A centered DI with a sustained bend can defeat separation.
+                // Keep the original take and run the pitch networks on the
+                // same GPU. Do not open a second inference provider.
+                if (block.Centered())
                 {
-                    // A centered DI with a sustained bend can be attenuated
-                    // by the separator even on the reference CPU provider.
-                    // Never reuse bad stems. Keep the entire original take.
-                    if (!Accelerated && block.Centered())
-                    {
-                        direct = true;
-                        Array.Clear(block.Wave);
-                        return;
-                    }
-                    throw new InvalidDataException("分离后的音频无法还原原始混音，请改用快速识谱。");
+                    direct = true;
+                    Array.Clear(block.Wave);
+                    return;
                 }
-                return;
+                throw new InvalidDataException("分离后的音频无法还原原始混音，请改用快速识谱。");
             }
-            catch (OnnxRuntimeException) when (cancel.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(cancel);
-            }
-            catch (Exception ex) when (Accelerated && CanRetry(ex))
-            {
-                // Reuse the untouched input. Never skip the failed block.
-                Dispose();
-                cancel.ThrowIfCancellationRequested();
-                Accelerated = false;
-                session = Open(false, true);
-            }
+        }
+        catch (OnnxRuntimeException) when (cancel.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancel);
         }
     }
 
-    public void Dispose()
-    {
-        session?.Dispose();
-        session = null;
-    }
+    public void Dispose() => session.Dispose();
 
     internal sealed class Stage(IProgress<int>? progress, int start, int end, int minimum = 0, int maximum = 100)
         : IProgress<int>
@@ -162,24 +88,37 @@ internal sealed class GuitarSeparator : IDisposable
         double seconds,
         bool stereo,
         IProgress<int>? progress,
-        CancellationToken cancel
+        CancellationToken cancel,
+        PitchView view = PitchView.Original
     )
     {
         ImportSlot.Wait(cancel);
         try
         {
-            var audio = GuitarStems.ReadMono(read, seconds, new Stage(progress, 0, 15), cancel);
+            var device = InferenceDevice.Select();
+            var decode = new Stage(progress, 0, 15);
+            var audio =
+                view != PitchView.Original
+                    ? GuitarStems.ReadChannel(view, read, seconds, decode, cancel)
+                    : GuitarStems.ReadMono(read, seconds, decode, cancel);
+            var consensus = PickupNetwork.Direct(
+                device,
+                audio,
+                new Stage(progress, 15, 78),
+                cancel,
+                checkAttacks: true
+            );
+            var quiet = consensus.Background(audio, cancel);
             try
             {
-                var consensus = PickupNetwork.Direct(audio, new Stage(progress, 15, 78), cancel);
-                var result = consensus.Decode(audio, stereo, false, [], [], cancel);
+                var result = consensus.Decode(audio, stereo, true, [], [], cancel, exclusions: quiet);
                 progress?.Report(100);
-                return result;
+                return result with { GpuName = device.Name };
             }
-            catch (Exception ex) when (RuntimeFailure(ex) || ex is InvalidDataException)
+            catch (InvalidDataException) when (!quiet.CoversRecording)
             {
-                // Keep an independent, fully managed path for systems
-                // without the native libraries and for non-guitar sources.
+                // No trusted attack. Re-check with the independent GPU pitch
+                // model using the same audio, including weak solo pickups.
                 cancel.ThrowIfCancellationRequested();
                 int position = 0;
                 int Read(float[] output, int offset, int count)
@@ -188,12 +127,35 @@ internal sealed class GuitarSeparator : IDisposable
                     position += n;
                     return n;
                 }
-                return Transcriber.Listen(Read, audio.Preview.Seconds, new Stage(progress, 78, 100), cancel) with
+                using var pitch = new GpuPitch(device);
+                var (notes, count) = Transcriber.Detect(
+                    Read,
+                    audio.Preview.Seconds,
+                    new Stage(progress, 78, 100).Report,
+                    cancel,
+                    false,
+                    pitch
+                );
+                quiet.Filter(notes);
+                if (notes.Count == 0)
+                    throw new InvalidDataException("未检测到清晰音高。请检查音量或换用吉他独奏片段。");
+                progress?.Report(100);
+                return new AnalysisResult(
+                    notes,
+                    Transcriber.EstimateTempo(notes),
+                    count / (double)Transcriber.SampleRate
+                )
                 {
                     Stereo = stereo,
                     PitchOnly = true,
+                    GpuName = device.Name,
                 };
             }
+        }
+        catch (Exception e) when (RuntimeFailure(e))
+        {
+            cancel.ThrowIfCancellationRequested();
+            throw GpuError(e);
         }
         finally
         {
@@ -201,18 +163,25 @@ internal sealed class GuitarSeparator : IDisposable
         }
     }
 
+    static InferenceUnavailable GpuError(Exception e) =>
+        new(
+            "无法在显卡上运行识谱模型，已停止。请检查 DirectX 12 显卡驱动、可用显存和 Visual C++ v14 运行库。不会自动切换到 CPU。",
+            e
+        );
+
     static bool RuntimeFailure(Exception e) =>
         e
             is OnnxRuntimeException
                 or TypeInitializationException
                 or DllNotFoundException
                 or BadImageFormatException
+                or NotSupportedException
                 or EntryPointNotFoundException;
 
     static AnalysisResult Transcribe(
         GuitarStems audio,
         bool stereo,
-        bool accelerated,
+        InferenceDevice device,
         bool professional,
         bool fallback,
         IProgress<int>? progress,
@@ -222,31 +191,42 @@ internal sealed class GuitarSeparator : IDisposable
         List<Detection> guide,
             rescued;
         int middle = professional ? 64 : 72;
-        bool solo = fallback || audio.LikelySolo || professional && audio.DryInstrument;
-        if (solo)
+        bool solo = fallback || audio.LikelySolo || audio.DryInstrument;
+        using (var pitch = new GpuPitch(device))
         {
-            // Reuse the original samples from separation. A silent guide
-            // is allowed here: bends can defeat the generic pitch model.
-            int position = 0;
-            int Read(float[] samples, int offset, int count)
+            if (solo)
             {
-                int n = audio.Read(PitchView.Original, position, samples.AsSpan(offset, count));
-                position += n;
-                return n;
+                // Reuse the original samples from separation. A silent guide
+                // is allowed here: bends can defeat the generic pitch model.
+                int position = 0;
+                int Read(float[] samples, int offset, int count)
+                {
+                    int n = audio.Read(PitchView.Original, position, samples.AsSpan(offset, count));
+                    position += n;
+                    return n;
+                }
+                guide = Transcriber
+                    .Detect(
+                        Read,
+                        audio.Preview.Seconds,
+                        new Stage(progress, 55, middle).Report,
+                        cancel,
+                        false,
+                        pitch
+                    )
+                    .Events;
+                rescued = [];
             }
-            guide = Transcriber
-                .Detect(Read, audio.Preview.Seconds, new Stage(progress, 55, middle).Report, cancel, false)
-                .Events;
-            rescued = [];
-        }
-        else
-        {
-            var views = Ensemble.Detect(audio, stereo, new Stage(progress, 55, middle, 55, 95), cancel);
-            (guide, rescued) = NoteFusion.Merge(audio, views, cancel, allowUnconfirmed: audio.HasGuitarSignal);
+            else
+            {
+                var views = Ensemble.Detect(audio, stereo, new Stage(progress, 55, middle, 55, 95), cancel, pitch);
+                (guide, rescued) = NoteFusion.Merge(audio, views, cancel, allowUnconfirmed: audio.HasGuitarSignal);
+            }
         }
         progress?.Report(middle);
         cancel.ThrowIfCancellationRequested();
         var consensus = PickupNetwork.Analyze(
+            device,
             audio,
             stereo,
             solo,
@@ -257,8 +237,19 @@ internal sealed class GuitarSeparator : IDisposable
         if (professional && !solo)
             consensus.RecoverInstrument(audio, cancel);
         audio.Keys.Clear();
+        // Professional mode already ran both networks on the mix. Only
+        // request that second view in standard mode after finding an
+        // actual background run in the separated recording.
+        NonGuitarRegions? exclusions = null;
+        if (!professional && !solo)
+        {
+            exclusions = consensus.Background(audio, cancel);
+            if (!exclusions.Empty)
+                exclusions = consensus.Background(audio, cancel, PickupNetwork.Direct(device, audio, null, cancel));
+        }
         var parts = professional
             ? PickupNetwork.AnalyzeParts(
+                device,
                 audio,
                 consensus,
                 solo,
@@ -270,14 +261,16 @@ internal sealed class GuitarSeparator : IDisposable
         var result = consensus.Decode(
             audio,
             stereo,
-            accelerated,
+            device.Accelerated,
             guide,
             rescued,
             cancel,
             parts,
-            professional ? progress : null
+            professional ? progress : null,
+            exclusions
         );
         progress?.Report(100);
+        result = result with { GpuName = device.Accelerated ? device.Name : null };
         return fallback ? result with { Separation = result.Separation! with { UsedOriginal = true } } : result;
     }
 
@@ -307,24 +300,23 @@ internal sealed class GuitarSeparator : IDisposable
                 source = new WdlResamplingSampleProvider(source, HybridBlock.Rate);
             cancel.ThrowIfCancellationRequested();
             GuitarStems audio;
-            bool accelerated,
-                fallback;
-            using (var model = new GuitarSeparator(preferGpu))
+            var device = preferGpu ? InferenceDevice.Select() : InferenceDevice.Reference;
+            bool fallback;
+            using (var model = new GuitarSeparator(device))
             {
                 audio = GuitarStems.Extract(source.Read, seconds, model.Separate, progress, cancel, professional);
-                accelerated = model.Accelerated;
                 fallback = model.direct;
                 if (fallback)
                     audio.DrumFlux.Clear();
             }
-            return Transcribe(audio, stereo, accelerated, professional, fallback, progress, cancel);
+            return Transcribe(audio, stereo, device, professional, fallback, progress, cancel);
         }
         catch (Exception e) when (RuntimeFailure(e))
         {
-            throw new IOException(
-                "无法加载分离模型。请使用完整客户端并检查 Visual C++ v14 运行库，或改用快速识谱。",
-                e
-            );
+            cancel.ThrowIfCancellationRequested();
+            if (!preferGpu)
+                throw new IOException("无法运行参考模型。", e);
+            throw GpuError(e);
         }
         catch (Exception e)
             when (e

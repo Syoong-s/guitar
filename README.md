@@ -9,14 +9,14 @@
 <p align="center">在 Windows 11 上离线练吉他。把录音转成谱，跟着指板慢练，弹奏时自动翻页。</p>
 
 <p align="center">
-  <strong><a href="https://github.com/Syoong-s/guitar/releases/tag/v1.5.0">下载 v1.5.0</a></strong> ·
+  <strong><a href="https://github.com/Syoong-s/guitar/releases/tag/v1.5.1">下载 v1.5.1</a></strong> ·
   <a href="https://cdn.jsdelivr.net/gh/Syoong-s/guitar@4f42e635bd89f05bee9ff4b51963e043c59adee4/docs/media/fretboard-shifts.mp4">换把演示</a> ·
   <a href="#客户端演示">客户端演示</a> ·
   <a href="#指板动效对照">指板对照</a> ·
   <a href="docs/QuickStart.md">上手指南</a>
 </p>
 
-**v1.5.0 新增电吉他分轨识谱**　拖入录音，识别主音与节奏两份谱。选一份跟练，让另一把琴自动伴奏。也可导出按谱演奏的 WAV，或为 22 品吉他另存一份指法。[查看识谱界面](#从录音或已有曲谱开始) · [本版更新](docs/releases/v1.5.0.md)
+**v1.5.1 改进了双吉他分谱和推弦提示**　两把琴同时起音时，专业识谱会分别追踪主音与节奏。练独奏时，六线谱和指板会一起提示推多高、何时回落，以及滑到哪一品。[查看识谱界面](#从录音或已有曲谱开始) · [本版更新](docs/releases/v1.5.1.md)
 
 ## 智能跟随指板
 
@@ -41,14 +41,16 @@
 
 | Windows 11 电脑 | 直接运行 | 完整包（含示例） |
 | --- | --- | --- |
-| Intel / AMD | [x64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.5.0/FretStudio-1.5.0-win-x64.exe) | [x64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.5.0/FretStudio-1.5.0-win-x64.zip) |
-| Windows on ARM | [ARM64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.5.0/FretStudio-1.5.0-win-arm64.exe) | [ARM64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.5.0/FretStudio-1.5.0-win-arm64.zip) |
+| Intel / AMD | [x64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.5.1/FretStudio-1.5.1-win-x64.exe) | [x64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.5.1/FretStudio-1.5.1-win-x64.zip) |
+| Windows on ARM | [ARM64 EXE](https://github.com/Syoong-s/guitar/releases/download/v1.5.1/FretStudio-1.5.1-win-arm64.exe) | [ARM64 ZIP](https://github.com/Syoong-s/guitar/releases/download/v1.5.1/FretStudio-1.5.1-win-arm64.zip) |
 
-[v1.5.0 发布页](https://github.com/Syoong-s/guitar/releases/tag/v1.5.0) · [更新说明](docs/releases/v1.5.0.md) · [源码包](https://github.com/Syoong-s/guitar/releases/download/v1.5.0/FretStudio-1.5.0-source.zip) · [SHA-256 校验值](https://github.com/Syoong-s/guitar/releases/download/v1.5.0/SHA256SUMS.txt)
+[v1.5.1 发布页](https://github.com/Syoong-s/guitar/releases/tag/v1.5.1) · [更新说明](docs/releases/v1.5.1.md) · [源码包](https://github.com/Syoong-s/guitar/releases/download/v1.5.1/FretStudio-1.5.1-source.zip) · [SHA-256 校验值](https://github.com/Syoong-s/guitar/releases/download/v1.5.1/SHA256SUMS.txt)
 
 大多数电脑选 **x64**，骁龙等 ARM 电脑选 **ARM64**。下载 EXE 后双击运行，无需注册、联网或另装 .NET。首次启动会解压运行组件。ZIP 另含便携启动入口、中文识谱指南和示例曲谱，请先完整解压。
 
-1.5.0 未签名，Windows 可能提示未知发布者。x64 已在 Windows 11 上测试，ARM64 尚未经 Windows 真机验证。
+**从录音自动识谱需要支持 DirectML 的显卡。** 三档识谱都在本地使用 GPU，显卡不可用时不会切换到 CPU 推理。仍可打开、编辑和播放已有曲谱。[查看设备要求](docs/Transcription.md#在家用电脑运行)
+
+程序未签名，Windows 可能提示未知发布者。x64 已在 Windows 11 上验证显卡推理，ARM64 尚未经 Windows 真机验证。
 
 **第一次练习**　打开内置的《海岸晨光》，按空格播放或暂停。点谱面选起点，按 **L** 循环当前小节。想练换和弦，可打开《橘色列车》，把速度降到 65%，拖选前两小节反复弹 G 和 D。
 
@@ -124,6 +126,8 @@
 
 ## 从录音或已有曲谱开始
 
+三档识谱都会检查铃声、机械声和低频脉冲，减少前奏里的多余音符。遇到推弦、回落、滑音、击弦和勾弦时，可放慢播放，跟着指板上的方向和落点练习。[看懂技法标记](docs/Transcription.md#看懂推弦) · [背景声实测](docs/Verification.md#铃声机械声与低频脉冲)
+
 **听清一把琴，也能合奏两份谱**　拖入录音，专业识谱会在本机分离吉他，再根据实际听到的声部复核拨弦、延音和推滑弦。同音连拨时，还会检查弦的振动是否中断。点「对听」可左耳听吉他录音，右耳听谱面演奏。用「拟合」听每个音的力度和泛音，换成「清音」更容易发现多拨、漏音和时值偏差。
 
 ![双吉他练习录音的主音分谱，包含试听、导出双轨和保存双谱](docs/images/guitar-parts.png)
@@ -136,7 +140,7 @@
 
 「按谱生成」的 WAV 由播放器直接演奏原生谱。想判断有无漏音或多拨，请同时听「分离原声」。单人谱会省略无法同时按住的音。双谱能保留更多叠录，同音齐奏、弱音、双主音或强效果器下仍会错记。
 
-按 **Ctrl+O** 还可选快速或标准识谱。三档都在本机运行，支持清音、过载和逐音修正。[使用方法](docs/Transcription.md) · [模型训练](tools/train-pickup/README.md) · [混音、分轨与推弦实测](docs/Verification.md#电吉他分轨演奏与指法校准)
+按 **Ctrl+O** 还可选快速或标准识谱。三档都在本机运行，支持清音、过载和逐音修正。[使用方法](docs/Transcription.md) · [模型训练](tools/train-pickup/README.md) · [混音、分轨与推弦实测](docs/Verification.md#151-电吉他分谱与技法)
 
 **试一次快速识谱**　按 **Ctrl+O** 选择「快速识谱」，打开随包的[《海岸晨光》](samples/海岸晨光.mp3)。点候选谱切换编配，点小节选择起点，用「听原音」和「试听曲谱」对照同一段。
 
@@ -201,7 +205,7 @@ dotnet run --project src/FretStudio -c Release --no-build
 
 用 Python 3.10 以上版本执行 `python tools/release.py`，在 `dist/` 生成两个架构的 EXE、ZIP、源码包和 SHA-256 清单。脚本使用 Python 标准库，在 Windows 上会额外检查桌面界面和当前架构 EXE 的启动。跨平台编译后仍需在 Windows 上验收。
 
-[Windows Release 工作流](.github/workflows/release.yml)可手动构建，勾选 `draft` 会创建发布草稿。推送正式版本标签时，工作流会在 Linux 上交叉编译并运行核心测试。发布前需在 `docs/releases/` 准备与标签同名的更新说明和经 Windows 验收的[两份 EXE 校验值](docs/releases/v1.5.0.txt)。版本号须与 `Directory.Build.props` 一致。
+[Windows Release 工作流](.github/workflows/release.yml)可手动构建，勾选 `draft` 会创建发布草稿。推送正式版本标签时，工作流会在 Linux 上交叉编译并运行核心测试。发布前需在 `docs/releases/` 准备与标签同名的更新说明和经 Windows 验收的[两份 EXE 校验值](docs/releases/v1.5.1.txt)。版本号须与 `Directory.Build.props` 一致。
 
 </details>
 

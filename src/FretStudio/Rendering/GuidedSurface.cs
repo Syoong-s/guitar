@@ -136,7 +136,6 @@ internal sealed partial class GuidedFretboard
 
     void PaintStrings(DrawingContext dc)
     {
-        double w = ActualWidth;
         double size = Math.Clamp(row * .6, 10.75, 14);
         for (int s = 1; s <= 6; s++)
         {
@@ -160,7 +159,12 @@ internal sealed partial class GuidedFretboard
                 true
             );
         }
-        if (header <= 0 || ActualWidth < 595)
+    }
+
+    void PaintLegend(DrawingContext dc)
+    {
+        double w = ActualWidth;
+        if (header <= 0 || w < 595)
             return;
         double cy = header * .5,
             x0 = w - LegendWidth + 18;
@@ -184,7 +188,7 @@ internal sealed partial class GuidedFretboard
         var song = score!;
         double y = header / 2,
             w = ActualWidth;
-        double from = Math.Clamp(w * .195, 125, 202);
+        double from = Math.Clamp(w * .195, w >= 595 ? 166 : 125, 202);
         double to = w - LegendWidth;
         if (captions == null || captionBar != queue.Bar || nextCaption != queue.NextBar)
         {
@@ -205,16 +209,22 @@ internal sealed partial class GuidedFretboard
                 current.Trimming = TextTrimming.CharacterEllipsis;
                 g.DrawText(current, new(18, y - current.Height / 2));
                 double x = 18 + current.Width + 17;
-                if (nextCaption >= 0 && from - x > 54)
+                if (nextCaption >= 0 && from - x > 39)
                 {
-                    var pen = S.Stroke(S.Quiet, 1.25);
-                    Line(g, pen, x - 2, y - 3.6, x + 1.6, y);
-                    Line(g, pen, x + 1.6, y, x - 2, y + 3.6);
-                    var next = Text(Name(nextCaption), Math.Clamp(header * .37, 11, 14), S.Label, dpi, true);
-                    next.MaxTextWidth = from - x - 23;
-                    next.MaxLineCount = 1;
-                    next.Trimming = TextTrimming.CharacterEllipsis;
-                    g.DrawText(next, new(x + 15, y - next.Height / 2));
+                    // A partial bar number or chord can suggest a wrong
+                    // change. Fall back to a complete number on narrow necks.
+                    double available = from - x - 23;
+                    double font = Math.Clamp(header * .37, 11, 14);
+                    var next = Text(Name(nextCaption), font, S.Label, dpi, true);
+                    if (next.Width > available)
+                        next = Text((nextCaption + 1).ToString(), font, S.Label, dpi, true);
+                    if (next.Width <= available)
+                    {
+                        var pen = S.Stroke(S.Quiet, 1.25);
+                        Line(g, pen, x - 2, y - 3.6, x + 1.6, y);
+                        Line(g, pen, x + 1.6, y, x - 2, y + 3.6);
+                        g.DrawText(next, new(x + 15, y - next.Height / 2));
+                    }
                 }
             }
             captions.Freeze();

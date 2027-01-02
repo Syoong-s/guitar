@@ -107,6 +107,21 @@ internal sealed class PerformanceWindow(Score song, PerformanceMap timeline)
     internal Tone[] Grip { get; private set; } = [];
     internal Hit? Single { get; private set; }
     internal PreBends Bends { get; private set; }
+    readonly int[] activeNotes = new int[7];
+
+    internal StringGesture? Guide(int line) =>
+        activeNotes[line] == 0 ? null : timeline.Guides[activeNotes[line] - 1];
+
+    internal double Displacement(int line, double position)
+    {
+        if (activeNotes[line] == 0)
+            return 0;
+        ref readonly var n = ref timeline.Notes[activeNotes[line] - 1];
+        if (n.Cents == null || n.Seconds <= 0)
+            return 0;
+        double elapsed = timeline.Elapsed(n.Start, Math.Clamp(position, n.Start, n.End));
+        return StringGesture.Sample(n.Cents, elapsed / n.Seconds);
+    }
 
     internal bool UpdateGrip(PlayOptions options, double position, int pass)
     {
@@ -122,11 +137,13 @@ internal sealed class PerformanceWindow(Score song, PerformanceMap timeline)
             return false;
         Grip = count == 0 ? [] : new Tone[count];
         Bends = default;
+        Array.Clear(activeNotes);
         for (int i = 0; i < count; i++)
         {
             Grip[i] = active[i].Tone;
             ref readonly var note = ref timeline.Notes[active[i].Index];
             Bends = Bends.With(note.String, note.PreBend);
+            activeNotes[note.String] = active[i].Index + 1;
         }
         Single = count == 1 ? song.Bars[active[0].Bar].At(active[0].Step) : null;
         return true;

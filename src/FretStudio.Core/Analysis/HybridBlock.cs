@@ -61,13 +61,11 @@ internal sealed class HybridBlock
         }
     }
 
-    internal void Decode(CancellationToken cancel) =>
-        Parallel.For(
-            0,
-            Stems,
-            new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = 4 },
-            stem => Synthesize(stem, cancel)
-        );
+    internal void Decode(CancellationToken cancel)
+    {
+        for (int stem = 0; stem < Stems; stem++)
+            Synthesize(stem, cancel);
+    }
 
     void Synthesize(int stem, CancellationToken cancel)
     {

@@ -11,7 +11,7 @@ internal sealed partial class MainWindow
     {
         var body = V();
         bool compact = LayoutHeight < 640;
-        body.Children.Add(Para("音频仅在本机处理。支持 MP3、FLAC、WAV、M4A 等格式。").Space(b: 12));
+        body.Children.Add(Para("识谱使用本机 GPU。支持 MP3、FLAC、WAV、M4A 等格式。").Space(b: 12));
         void Choice(string name, string detail, string glyph, Action pick, bool recommended = false)
         {
             var row = Cols(0, -1, 0);
@@ -88,9 +88,26 @@ internal sealed partial class MainWindow
                     Progress(p);
             })
         );
+        T Run()
+        {
+            // Decoding, signal processing, fingering and export are serial
+            // background work. Keep the UI, player and foreground apps at
+            // normal priority. Restore the pool thread before returning it.
+            var thread = Thread.CurrentThread;
+            var priority = thread.Priority;
+            try
+            {
+                thread.Priority = ThreadPriority.BelowNormal;
+                return work(token, progress);
+            }
+            finally
+            {
+                thread.Priority = priority;
+            }
+        }
         try
         {
-            T result = await Task.Run(() => work(token, progress), token).ConfigureAwait(false);
+            T result = await Task.Run(Run, token).ConfigureAwait(false);
             await Dispatcher.InvokeAsync(() =>
             {
                 if (token.IsCancellationRequested || shuttingDown)
@@ -171,8 +188,8 @@ internal sealed partial class MainWindow
         Job(
             deep ? "正在深度识谱" : "正在识谱",
             deep
-                ? $"{ChannelNames[(int)channel]}  ·  {label}\n在本机分离声部、核对拨弦和延音。无可用显卡时自动使用 CPU。"
-                : $"「{label}」 · {ChannelNames[(int)channel]}\n正在分析音高、节拍与和声。",
+                ? $"{ChannelNames[(int)channel]}  ·  {label}\n由显卡分离声部、核对拨弦与延音。"
+                : $"「{label}」 · {ChannelNames[(int)channel]}\n正在用显卡分析音高与拨弦。",
             (token, progress) =>
             {
                 var analysis = AudioFiles.Listen(path, progress, token, channel);
@@ -194,12 +211,19 @@ internal sealed partial class MainWindow
             restore,
             deep && restore == null
                 ? error =>
+                {
+                    if (error is InferenceUnavailable)
+                    {
+                        Error(error);
+                        return;
+                    }
                     Modal(
                         "未能分离吉他",
                         Para(Friendly(error), 14, "Body"),
                         460,
                         Decisions("改用快速识谱", () => AnalyzeAudio(path, label, SourceChannel.Mix))
-                    )
+                    );
+                }
                 : null
         );
     }
@@ -519,11 +543,13 @@ internal sealed partial class MainWindow
                 !IsDeep(channel) ? "快速识谱"
                     : deep.UsedOriginal ? "原音回退"
                     : deep.Audio == null ? "原音优先"
-                    : deep.Accelerated ? "GPU 分离"
-                    : "CPU 分离",
+                    : deep.Accelerated ? "GPU 识谱"
+                    : "参考识谱",
                 "AccentText",
                 "Pale"
             );
+            if (result.GpuName is { } device)
+                mode.ToolTip = "DirectML · " + device + "\n神经网络在显卡上运行，CPU 负责解码、信号处理和排谱。";
             string period = deep.Track == null ? "固定速度" : $"{result.Tempo} BPM";
             string offset = RecordingClock(result.Origin);
             var hint = Txt($"起点 {offset}  ·  {period}", 12, "Muted");

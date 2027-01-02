@@ -45,6 +45,7 @@ internal sealed partial class ScoreView : FrameworkElement
     int hover = -1;
     readonly List<Cell> cells = [];
     List<Sustain>[]? sustains;
+    bool[] gestureRows = [];
 
     readonly record struct Cell(
         int Index,
@@ -228,6 +229,7 @@ internal sealed partial class ScoreView : FrameworkElement
             .Select(b => Spacing.Measure(b, song.BarSize, song.Capo))
             .ToArray();
         sustains = Sustain.Group(song, timeline);
+        gestureRows = sustains.Select(row => row?.Any(n => n.HasLabel) == true).ToArray();
         preferredWidth = Math.Max(193, spacing.Max(s => s.Width) + 26);
         Reflow(true);
     }
@@ -349,8 +351,12 @@ internal sealed partial class ScoreView : FrameworkElement
                     above = Math.Max(above, spacing[j].Above);
                     below = Math.Max(below, spacing[j].Below);
                 }
+            // A separate row keeps the technique above its TAB digit,
+            // including on a short note with no space for a sustain line.
+            double techniques = tab && gestureRows.AsSpan(first, bars).Contains(true) ? 1.65 : 0;
             double total =
-                (
+                techniques
+                + (
                     tab && staff ? 20.45
                     : staff ? 13.2
                     : 10.4
@@ -361,7 +367,7 @@ internal sealed partial class ScoreView : FrameworkElement
             double free = height - g * total;
             double y = top + Math.Max(0, free * .47);
             double ss = y + (4.63 + above) * g,
-                tt = staff ? y + (13.56 + above + below) * g : y + 3.25 * g;
+                tt = y + ((staff ? 13.56 + above + below : 3.25) + techniques) * g;
             double lower = tab ? tt + 5.7 * g : ss + 4 * g;
             double upper = staff ? ss : tt;
             List<Brush> backgrounds = [];

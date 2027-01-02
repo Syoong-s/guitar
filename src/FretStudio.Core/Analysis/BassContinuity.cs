@@ -39,6 +39,50 @@ internal sealed partial class StringReview
         return Deviation(peaks[2], peaks[8], rate * (6f / Hz)) < .082f;
     }
 
+    // The initial path is bounded even when a low string is still
+    // ringing. Near that limit the higher partials may already have
+    // faded. Check the fundamental across the boundary on the actual
+    // stereo stem. A pause or phase reset ends this pick permanently.
+    RingExtension? LongRelease(Detection note, int first, double until)
+    {
+        if (note.Pitch > 54 || Math.Abs(note.Duration * Hz - InitialFrames) > 1)
+            return null;
+        int limit = Math.Min((int)(until * Hz), Math.Min(signal.Frames, Start(note) + RingingPitch.Limit));
+        float hz = Hertz(Bin(note.Pitch)),
+            radius = hz * .034f + 1.8f;
+        var previous = signal.Find(first - 8, hz, radius);
+        float threshold = Math.Max(.05f * signal.Reference, .18f * previous.Level);
+        if (previous.Level <= threshold)
+            return null;
+        int t = first - 7;
+        double offset = 0;
+        for (; t < limit; ++t)
+        {
+            var wave = signal.Find(t, hz, radius);
+            double cents = 1731.23 * (wave.Hz - hz) / hz;
+            float attack = field.Read(t, note.Pitch, PitchField.Attack);
+            if (
+                wave.Level < threshold
+                || wave.Level < .58f * previous.Level
+                || wave.Level > 1.5f * previous.Level
+                || Math.Abs(cents) > 45
+                || Math.Abs(wave.Side - previous.Side) > 35
+                || Advance(previous, wave) > .023f
+                // A weak onset vote during decay may just be a change
+                // in the overtones. Check phase across the whole transient.
+                || attack > .84f
+                || attack > .65f && !ContinuousBass(t, note.Pitch)
+                || PartialPower.Read(signal, t, hz).Root < .65
+            )
+                break;
+            if (t >= first)
+                offset += cents;
+            previous = wave;
+        }
+        int count = t - first;
+        return count >= 10 ? new(t / (double)Hz, .01 * offset / count) : null;
+    }
+
     // A clean ringing string may outlive the other notes in a grip.
     // Only carry the current string as far as the next attack.
     // Check stereo phase and amplitude at 20 ms intervals.
@@ -69,6 +113,13 @@ internal sealed partial class StringReview
                 continue;
             int first = (int)Math.Round(end * Hz),
                 limit = Math.Min(first + 39, (int)Math.Round(until * Hz));
+            // Keep the extension optional until the final fingering can
+            // prove that no other string or hand position is displaced.
+            if (LongRelease(n, first, until) is { } release)
+            {
+                notes[j] = n with { Ring = release };
+                continue;
+            }
             float hz = Hertz(Bin(n.Pitch));
             float radius = hz * .034f + 1.8f;
             var last = signal.Find(first - 4, hz, radius);

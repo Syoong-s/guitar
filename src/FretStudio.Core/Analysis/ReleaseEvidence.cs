@@ -49,7 +49,8 @@ internal sealed partial class StringReview
         PluckMap Pickup,
         PluckMap? Context,
         PluckMap? Motion,
-        EchoMap Echoes
+        EchoMap Echoes,
+        NonGuitarRegions Background
     );
 
     // A drone continues to sound *at* the frequencies of the notes played

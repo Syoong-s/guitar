@@ -7,7 +7,14 @@ namespace FretStudio.Analysis;
 // strums, ties across barlines and local tempo changes.
 internal static class HeldStrings
 {
-    readonly record struct StringNote(Tone Tone, PlayedTone[] Notes, int Index, double Start, bool Bend)
+    readonly record struct StringNote(
+        Tone Tone,
+        PlayedTone[] Notes,
+        int Index,
+        double Start,
+        bool Bend,
+        int LegatoStep
+    )
     {
         internal PlayedTone Voice => Notes[Index];
         internal double End => Start + Voice.Length;
@@ -206,10 +213,9 @@ internal static class HeldStrings
             if (held.Voice.Slide is not { } path)
                 return held.Tone;
             double from = Time(held.Start);
-            double j = Math.Clamp((Time(at) - from) / (Time(held.End) - from), 0, 1) * (path.Length - 1);
-            int k = Math.Min((int)j, path.Length - 2);
-            double cents = path[k] + (path[k + 1] - path[k]) * (j - k);
-            return held.Tone with { Fret = held.Tone.Fret + (int)Math.Round(cents / 100) };
+            double cents = StringGesture.Sample(path, (Time(at) - from) / (Time(held.End) - from));
+            int delta = (int)Math.Round(StringGesture.Travel(cents, held.LegatoStep));
+            return held.Tone with { Fret = held.Tone.Fret + delta };
         }
         void Fit(double at, int fresh)
         {
@@ -281,24 +287,32 @@ internal static class HeldStrings
             moves ??= new();
             double begin = Time(held.Start),
                 interval = (Time(held.End) - begin) / (path.Length - 1);
+            void Crossing(double index)
+            {
+                double time = begin + interval * index + 1e-8;
+                int i = Array.BinarySearch(seconds, time);
+                int bar = Math.Clamp(i >= 0 ? i : ~i - 1, 0, seconds.Length - 2);
+                double step = size * (bar + (time - seconds[bar]) / (seconds[bar + 1] - seconds[bar]));
+                moves.Enqueue(held.Tone.String, step);
+            }
             for (int j = 1; j < path.Length; j++)
             {
                 int a = path[j - 1],
                     b = path[j];
-                int from = (int)Math.Round(a / 100d),
-                    to = (int)Math.Round(b / 100d);
+                int from = (int)Math.Round(StringGesture.Travel(a, held.LegatoStep)),
+                    to = (int)Math.Round(StringGesture.Travel(b, held.LegatoStep));
                 if (from == to)
                     continue;
+                // Only the two fingers at the endpoints touch the string.
+                // Use the exact instant at which the board switches fingers.
+                if (held.LegatoStep != 0)
+                {
+                    Crossing(j - 1 + (50.0 * held.LegatoStep - a) / (b - a));
+                    continue;
+                }
                 int direction = Math.Sign(to - from);
                 for (int fret = from; fret != to; fret += direction)
-                {
-                    double crossing = j - 1 + (100.0 * fret + 50 * direction - a) / (b - a);
-                    double time = begin + interval * crossing + 1e-8;
-                    int i = Array.BinarySearch(seconds, time);
-                    int bar = Math.Clamp(i >= 0 ? i : ~i - 1, 0, seconds.Length - 2);
-                    double step = size * (bar + (time - seconds[bar]) / (seconds[bar + 1] - seconds[bar]));
-                    moves.Enqueue(held.Tone.String, step);
-                }
+                    Crossing(j - 1 + (100.0 * fret + 50 * direction - a) / (b - a));
             }
         }
         void Move(double to)
@@ -328,8 +342,13 @@ internal static class HeldStrings
                     var n = tones[i];
                     var tone = hit.Notes[i];
                     double at = Math.Max(0, b * size + hit.Step + n.Offset);
-                    bool bend = n.Cents?.Any(c => Math.Abs((int)c) >= 65) == true;
-                    incoming[i] = new(tone, tones, i, at, bend);
+                    bool bend =
+                        !n.TremoloBar
+                        && n.Cents != null
+                        && StringGesture.NeedsFinger(n.Cents, Time(at + n.Length) - Time(at));
+                    int legato =
+                        n.Slide == null ? 0 : StringGesture.LegatoStep(n.Slide, Time(at + n.Length) - Time(at));
+                    incoming[i] = new(tone, tones, i, at, bend, legato);
                 }
                 Array.Sort(incoming, 0, tones.Length, ByTime.Instance);
                 for (int i = 0; i < tones.Length; i++)

@@ -54,22 +54,29 @@ internal static partial class Program
         w.ChangeTheme(true);
         w.ImportFile(path, SourceChannel.Guitar);
         WaitUntil(() => w.ModalTitle != "正在深度识谱", "reject backing", 600);
+        if (missingRuntime)
+        {
+            Check(w.ModalTitle == "操作未完成", "missing GPU failure");
+            Check(
+                Tree(Sheet()).OfType<TextBlock>().Any(t => t.Text.Contains("不会自动切换到 CPU")),
+                "GPU policy not visible"
+            );
+            Check(
+                !Tree(Sheet()).OfType<TextBlock>().Any(t => t.Text.Contains("改用快速识谱")),
+                "unavailable GPU offered a retry"
+            );
+            Capture("gpu-error-dark", 840, 580, true);
+            w.CancelModal();
+            return;
+        }
         Check(w.ModalTitle == "未能分离吉他", "missing retry");
-        string message = missingRuntime ? "无法加载分离模型" : "没有找到可信的吉他声部";
+        string message = "没有找到可信的吉他声部";
         Check(Tree(Sheet()).OfType<TextBlock>().Any(t => t.Text.Contains(message)), "unexpected audio failure");
         Capture("isolation-retry-dark", 840, 580, true);
         Click("改用快速识谱");
         WaitUntil(() => w.ModalTitle != "正在识谱", "quick fallback", 180);
         Check(w.ModalTitle == "选择识谱结果", "quick fallback not usable");
         Check(!Tree(Sheet()).OfType<TextBlock>().Any(t => t.Text == "听吉他"), "stale preview after retry");
-        if (missingRuntime)
-        {
-            Check(
-                Tree(Sheet()).OfType<TextBlock>().Any(t => t.Text.Contains("已按原音估算音高")),
-                "managed fallback should warn about uncertain attacks"
-            );
-            Capture("pitch-only-dark", 840, 580, true);
-        }
         Click("左右混合");
         Click("标准识谱");
         Click("重新识谱");
@@ -77,9 +84,7 @@ internal static partial class Program
         Check(w.ModalTitle == "选择识谱结果", "previous candidates lost");
         Capture("isolation-kept-dark", 840, 580, true);
         w.CancelModal();
-        Console.WriteLine(
-            missingRuntime ? "PASS missing runtime and managed fallback" : "PASS no-guitar and explicit fallback"
-        );
+        Console.WriteLine("PASS no-guitar and explicit fallback");
     }
 
     // Opt-in with a local path. "device" exercises both audio sources

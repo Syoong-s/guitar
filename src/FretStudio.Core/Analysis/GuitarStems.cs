@@ -100,6 +100,7 @@ internal sealed class GuitarStems
         stereoEnergy,
         instrumentEnergy;
     internal bool HasInstrumentWidth => stereoEnergy > .011 * instrumentEnergy;
+    internal bool HasNarrowImage => stereoEnergy > .001 * instrumentEnergy && differenceEnergy > .001 * mixEnergy;
     float previous;
     int drumSamples;
 
@@ -119,7 +120,7 @@ internal sealed class GuitarStems
     // Dry, centered instrument recordings can be routed almost entirely
     // to bass, piano or "other". Test the *input* channels, not the width
     // of those estimates. A mono master with percussion or singing still
-    // needs separation. In professional mode allow slight L/R differences
+    // needs separation. Allow slight L/R differences
     // from a short stereo effect only if the guitar stem is effectively
     // empty and both vocal and drum estimates are exceptionally quiet.
     internal bool DryInstrument =>
@@ -134,6 +135,59 @@ internal sealed class GuitarStems
         && voiceEnergy < .0015 * mixEnergy
         && drumEnergy < .006 * mixEnergy
         && DrumFlux.Count(f => f > .45f) < .006 * DrumFlux.Count;
+
+    internal NonGuitarRegions.StereoContext? CenterCheck { get; private set; }
+
+    internal static GuitarStems ReadChannel(
+        PitchView view,
+        Func<float[], int, int, int> read,
+        double seconds,
+        IProgress<int>? progress,
+        CancellationToken cancel
+    )
+    {
+        var center = new NonGuitarRegions.StereoContext(view);
+        List<short[]>? sides = view == PitchView.Side ? null : [];
+        short[]? silence = null;
+        // By the time the next two chunks have started we know whether
+        // the first can be recycled. Keep chunk indices sample-aligned.
+        short[]? Retire(int index)
+        {
+            if (sides == null || index < 0 || center.NeedsSide(index))
+                return null;
+            var previous = sides[index];
+            sides[index] = silence ??= new short[GuitarPreview.Chunk];
+            return previous;
+        }
+        var stereo = new float[8192];
+        int Select(float[] samples, int offset, int count)
+        {
+            int n = read(stereo, 0, Math.Min(count * 2, stereo.Length));
+            if ((n & 1) != 0)
+                throw new InvalidDataException("立体声录音缺少声道采样。");
+            center.Append(stereo.AsSpan(0, n), samples.AsSpan(offset, n / 2));
+            if (sides != null && n > 0)
+            {
+                if (offset == 0)
+                    sides.Add(Retire(sides.Count - 2) ?? new short[GuitarPreview.Chunk]);
+                var side = sides[^1];
+                for (int j = 0; j < n; j += 2)
+                    side[offset++] = Pcm((stereo[j] - stereo[j + 1]) * .5f);
+            }
+            return n / 2;
+        }
+        var result = ReadMono(Select, seconds, progress, cancel);
+        center.Finish();
+        if (sides != null)
+        {
+            Retire(sides.Count - 2);
+            Retire(sides.Count - 1);
+            if (sides.Any(chunk => chunk != silence))
+                result.Side.AddRange(sides);
+        }
+        result.CenterCheck = center;
+        return result;
+    }
 
     // One short per frame. Reuse the same chunk references for the two
     // preview channels. Direct analysis never allocates stems or blends them.
@@ -194,6 +248,7 @@ internal sealed class GuitarStems
         cancel.ThrowIfCancellationRequested();
         var output = new GuitarStems();
         var block = new HybridBlock();
+        var ensemble = detail ? new SeparationPass() : null;
         var buffer = new float[2 * Length];
         var tails = new float[Stems * 2 * Fade];
         int remaining = 0,
@@ -230,7 +285,10 @@ internal sealed class GuitarStems
             if (!float.IsFinite(peak))
                 throw new InvalidDataException("音频包含无效采样。");
             if (peak > .0001f && n > remaining)
+            {
                 separate(block, cancel);
+                ensemble?.Combine(block, frames, separate, cancel);
+            }
             else
                 Array.Clear(block.Wave);
             // Blend all stems with the same weights, including vocals and

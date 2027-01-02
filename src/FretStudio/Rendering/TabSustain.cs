@@ -12,7 +12,7 @@ internal sealed partial class ScoreView
     {
         if (slide || PlayedTone.Wide(curve))
             return fret > 0
-                ? $"{line} 弦 · 建议同弦滑音\n{fret} 品 → {PlayedTone.Destination(curve, fret)} 品  ·  只拨一次"
+                ? $"{line} 弦 · 建议同弦滑音\n{SlideRoute.Trace(curve, fret).Frets} 品  ·  只拨一次"
                 : $"{line} 弦 · 建议同弦滑音";
         var moves = BendMotion.Describe(curve);
         if (moves.Length == 0)
@@ -56,21 +56,41 @@ internal sealed partial class ScoreView
             int line = 1 + (int)Math.Round((point.Y - cell.TabTop) / (1.14 * cell.Gap));
             foreach (var n in lines)
             {
+                bool label =
+                    n.HasLabel
+                    && Math.Abs(point.Y - cell.TabTop + 1.52 * cell.Gap) < .82 * cell.Gap
+                    && Math.Abs(point.X - cell.X(n.Start)) <= 1.4 * cell.Gap;
                 var cue = Song.MatchTone ? n.Cue : null;
                 object? details = (object?)cue ?? n.Curve;
                 if (
-                    n.String != line
-                    || details == null
-                    || point.X < (n.Start < 0 ? cell.Bounds.Left : cell.X(n.Start) - cell.Gap * .5)
-                    || point.X > (n.End >= Song.BarSize ? cell.Bounds.Right : cell.X(n.End))
+                    details == null
+                    || !label
+                        && (
+                            n.String != line
+                            || point.X < (n.Start < 0 ? cell.Bounds.Left : cell.X(n.Start) - cell.Gap * .5)
+                            || point.X > (n.End >= Song.BarSize ? cell.Bounds.Right : cell.X(n.End))
+                        )
                 )
                     continue;
                 if (!ReferenceEquals(shown, details))
                 {
                     shown = details;
-                    string? hint = n.Curve == null ? null : BendHint(line, n.Curve, n.Fret, n.Slide);
+                    string? hint =
+                        n.Gesture is { } action
+                        && (action.ChangesFret || action.Action is StringAction.TremoloBar or StringAction.Vibrato)
+                            ? $"{n.String} 弦 · {n.Fret} 品 · {action.Instruction}"
+                        : n.Curve == null ? null
+                        : BendHint(n.String, n.Curve, n.Fret, n.Slide);
+                    if (n.Gesture is { IsBend: true } bend)
+                        hint =
+                            $"{n.String} 弦 · {n.Fret} 品 · {bend.Instruction}"
+                            + (
+                                hint?.Contains('\n') == true
+                                    ? hint[hint.IndexOf('\n')..]
+                                    : "\n箭头后的数字表示半音数"
+                            );
                     if (cue != null)
-                        hint = (hint == null ? "" : hint + "\n") + cue.Hint(line);
+                        hint = (hint == null ? "" : hint + "\n") + cue.Hint(n.String);
                     ToolTip = hint;
                 }
                 return;
@@ -91,17 +111,23 @@ internal sealed partial class ScoreView
         short[]? Curve,
         int Fret = 0,
         bool Slide = false,
-        HarmonicCue? Cue = null
+        HarmonicCue? Cue = null,
+        StringGesture? Gesture = null
     )
     {
+        internal bool HasLabel =>
+            Start >= 0 && Gesture is { } g && (g.Action != StringAction.Vibrato || g.Amount >= 65);
+
         internal static List<Sustain>[] Group(Score song, PerformanceMap? timeline)
         {
             int size = song.BarSize;
             var result = new List<Sustain>[song.Bars.Count];
             if (timeline != null)
             {
-                foreach (var n in timeline.Notes)
+                var guides = timeline.Guides;
+                for (int index = 0; index < timeline.Notes.Length; index++)
                 {
+                    ref readonly var n = ref timeline.Notes[index];
                     int bar = n.Written / size;
                     double end = Math.Min(song.TotalSteps, n.End);
                     if (end - n.Written < 2.5 && n.Cents == null && end <= (bar + 1) * size)
@@ -116,7 +142,8 @@ internal sealed partial class ScoreView
                                 n.Cents,
                                 n.Pitch - Guitar.Open[n.String] - song.Capo,
                                 n.Slide,
-                                cue
+                                cue,
+                                guides[index]
                             )
                         );
                 }
@@ -141,8 +168,28 @@ internal sealed partial class ScoreView
         int size = Song!.BarSize;
         var plain = new Pen(Theme.Brush("BeatLine"), Math.Max(1.6, g * .22));
         var bend = new Pen(Theme.Brush("BeatLine"), Math.Max(1.3, g * .17)) { LineJoin = PenLineJoin.Round };
-        foreach (var n in lines)
+        var ink = Theme.Brush("AccentText");
+        var contour = new Pen(ink, Math.Max(1.35, g * .175))
         {
+            LineJoin = PenLineJoin.Round,
+            EndLineCap = PenLineCap.Round,
+        };
+        double edge = cell.Bounds.Left;
+        for (int k = 0; k < lines.Count; k++)
+        {
+            var n = lines[k];
+            if (n.HasLabel)
+            {
+                double next = cell.Bounds.Right;
+                for (int j = k + 1; j < lines.Count; j++)
+                    if (lines[j].HasLabel && lines[j].Start > n.Start)
+                    {
+                        next = (cell.X(n.Start) + cell.X(lines[j].Start)) * .5;
+                        break;
+                    }
+                if (cell.X(n.Start) > edge)
+                    edge = Badge(dc, n.Gesture!, cell.X(n.Start), top - 1.52 * g, edge, next, g);
+            }
             double y = top + (n.String - 1) * 1.14 * g;
             double x0 = n.Start < 0 ? cell.Bounds.Left + 1 : cell.X(n.Start) + .8 * g;
             double x1 = n.End >= size ? cell.Bounds.Right - 1 : cell.X(n.End) - .78 * g;
@@ -159,20 +206,6 @@ internal sealed partial class ScoreView
                 continue;
             }
             bool slide = n.Slide;
-            if (!slide && n.Start >= 0 && curve[0] >= 65 && x1 - x0 > g)
-            {
-                var pen = new Pen(Theme.Brush("AccentText"), Math.Max(1, g * .16));
-                Line(dc, pen, x0, y + .23 * g, x0, y - .42 * g);
-                Line(dc, pen, x0 - .22 * g, y - .17 * g, x0, y - .42 * g);
-                Line(dc, pen, x0 + .22 * g, y - .17 * g, x0, y - .42 * g);
-            }
-            if (slide && n.End <= size && x1 - x0 > 3.7 * g)
-            {
-                int target = PlayedTone.Destination(curve, n.Fret);
-                string symbol = target > n.Fret ? "↗" : "↘";
-                Label(dc, $"{symbol}{target}", g * .95, Theme.Brush("AccentText"), x1 - 1.05 * g, y, dpi, true);
-                x1 -= 2.3 * g;
-            }
             // Keep the indication inside the space reserved for this
             // string. A full bend is about half the string spacing.
             int steps = Math.Max(2, Math.Min(curve.Length, (int)(x1 - x0)));
@@ -200,7 +233,7 @@ internal sealed partial class ScoreView
                 }
             }
             path.Freeze();
-            dc.DrawGeometry(null, bend, path);
+            dc.DrawGeometry(null, n.Gesture != null ? contour : bend, path);
             DrawCue(n, y, x0, x1);
         }
 
@@ -223,5 +256,30 @@ internal sealed partial class ScoreView
             var ring = new Pen(Theme.Brush("AccentText"), Math.Max(1.4, .16 * g));
             dc.DrawEllipse(null, ring, new Point(x, y), radius, radius);
         }
+    }
+
+    double Badge(DrawingContext dc, StringGesture gesture, double x, double y, double left, double right, double g)
+    {
+        var ink = Theme.Brush("AccentText");
+        double size = Math.Clamp(1.13 * g, 8, 13);
+        var text = Text(gesture.Mark, size, ink, dpi, true);
+        double available = right - left - 2;
+        if (text.Width + 5 > available)
+        {
+            var small = gesture.Mark.TrimEnd('↓', '↗', '↘');
+            if (small.Length == 0)
+                small = gesture.Mark;
+            text = Text(small, Math.Max(7, size * .85), ink, dpi, true);
+            if (text.Width + 3 > available)
+                text = Text(small[..1], Math.Max(7, size * .90), ink, dpi, true);
+        }
+        if (text.Width + 2 > available)
+            return left;
+        double w = Math.Min(text.Width + 6, available),
+            h = Math.Min(g * 1.44, size * 1.38);
+        double start = Math.Clamp(x - w / 2, left + 1, Math.Max(left + 1, right - w - 1));
+        dc.DrawRoundedRectangle(Theme.Brush("Pale"), null, new Rect(start, y - h / 2, w, h), h * .29, h * .29);
+        dc.DrawText(text, new Point(start + (w - text.Width) / 2, y - text.Height / 2 - .25));
+        return start + w + 1;
     }
 }

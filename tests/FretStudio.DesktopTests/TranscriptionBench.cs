@@ -35,29 +35,62 @@ internal static partial class Program
         File.WriteAllText(prefix + "-按谱重放.json", JsonSerializer.Serialize(hashes, Files.Json));
     }
 
-    // Opt in with <output> compare <local recording> [cpu] [audio|scores] [render] [quick|standard|professional].
+    // Opt in with <output> compare <recording> [cpu] [audio|scores] [render] [quick|standard|professional|channels].
     // Keep benchmarks separate from the user's library. Never write PCM
     // unless explicitly requested. Timings exclude all exports.
     static void CompareRecording(string input, bool cpu, bool audio, bool scores, bool render, string? only)
     {
+        // A silent guitar intro must be silent on both channels of each
+        // part. Inspect the residual via ReadStereo instead of reading
+        // the underlying mix buffers directly.
+        static double? FirstSignal(GuitarPreview? track)
+        {
+            if (track == null)
+                return null;
+            var samples = new float[8192];
+            for (int pos = 0; pos < track.Samples; )
+            {
+                int read = track.ReadStereo(pos, samples);
+                int index = samples.AsSpan(0, 2 * read).IndexOfAnyExcept(0f);
+                if (index >= 0)
+                    return (pos + index / 2) / (double)Transcriber.SampleRate;
+                pos += read;
+            }
+            return null;
+        }
         string name = ScoreFiles.Trim(Path.GetFileNameWithoutExtension(input), 100);
         Directory.CreateDirectory(destination);
-        foreach (string mode in new[] { "quick", "standard", "professional" })
+        using var process = Process.GetCurrentProcess();
+        string[] modes = only switch
         {
-            if (only != null && mode != only)
-                continue;
-            bool deep = mode != "quick",
+            "channels" => ["left", "right", "side"],
+            null => ["quick", "standard", "professional"],
+            _ => [only],
+        };
+        foreach (string mode in modes)
+        {
+            bool deep = mode is "standard" or "professional",
                 pro = mode == "professional";
+            var channel = mode switch
+            {
+                "left" => SourceChannel.Left,
+                "right" => SourceChannel.Right,
+                "side" => SourceChannel.Side,
+                _ => SourceChannel.Mix,
+            };
             string prefix = Path.Combine(destination, mode == "standard" ? "separated" : mode);
+            var cpuStart = process.TotalProcessorTime;
             var timer = Stopwatch.StartNew();
             try
             {
                 var analysis = deep
                     ? GuitarSeparator.Listen(input, null, default, !cpu, pro)
-                    : AudioFiles.Listen(input, null, default);
+                    : AudioFiles.Listen(input, null, default, channel);
                 var (beats, unit) = analysis.SuggestMeter();
                 var candidates = analysis.Arrange(name, analysis.Tempo, beats, unit);
                 timer.Stop();
+                var cpuTime = process.TotalProcessorTime - cpuStart;
+                process.Refresh();
                 var song = candidates[0].Score;
                 var details = new
                 {
@@ -67,16 +100,25 @@ internal static partial class Program
                     analysis.Tempo,
                     song.Meter,
                     Seconds = timer.Elapsed.TotalSeconds,
-                    PeakMiB = Process.GetCurrentProcess().PeakWorkingSet64 >> 20,
-                    Device = analysis.Separation?.Accelerated == true ? "DirectML" : "CPU",
+                    CpuSeconds = cpuTime.TotalSeconds,
+                    PeakMiB = process.PeakWorkingSet64 >> 20,
+                    Device = analysis.GpuName != null ? "DirectML" : "CPU",
+                    analysis.GpuName,
                     Solo = deep && analysis.Separation is { Audio: null },
                     analysis.PitchOnly,
                     Recovered = analysis.Separation?.Recovered.Count ?? 0,
                     Fallback = analysis.Separation?.UsedOriginal ?? false,
                     Held = analysis.Separation?.Held ?? 0,
                     Curves = analysis.Separation?.Articulated ?? 0,
+                    FirstSignalSeconds = FirstSignal(analysis.Separation?.Audio),
                     Stems = analysis.Separation?.Parts is { } parts
-                        ? new { Lead = parts.Lead.Notes.Count, Rhythm = parts.Rhythm.Notes.Count }
+                        ? new
+                        {
+                            Lead = parts.Lead.Notes.Count,
+                            Rhythm = parts.Rhythm.Notes.Count,
+                            LeadSignalSeconds = FirstSignal(parts.Lead.Audio),
+                            RhythmSignalSeconds = FirstSignal(parts.Rhythm.Audio),
+                        }
                         : null,
                     Chosen = candidates[0].Label,
                     Performed = PerformanceMap
@@ -96,6 +138,9 @@ internal static partial class Program
                         c.Fit,
                         c.Score.Count,
                         Bars = c.Score.Bars.Count,
+                        FirstAttackSeconds = PerformanceMap.Build(c.Score)?.Notes is [var first, ..]
+                            ? analysis.Origin + c.Score.TimeAt(first.Start)
+                            : (double?)null,
                     }),
                     analysis.Detections,
                 };
@@ -143,7 +188,10 @@ internal static partial class Program
                 }
             }
             catch (InvalidDataException ex)
-                when (deep && ex.Message.StartsWith("没有找到可信", StringComparison.Ordinal))
+                when (ex.Message.StartsWith("没有找到可信", StringComparison.Ordinal)
+                    || ex.Message.StartsWith("检测到持续的背景声", StringComparison.Ordinal)
+                    || ex.Message.StartsWith("未检测到清晰音高", StringComparison.Ordinal)
+                )
             {
                 Console.WriteLine("No guitar detected.");
                 File.WriteAllText(

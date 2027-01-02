@@ -274,6 +274,10 @@ static partial class Program
                 Check((a[i].Expression ?? []).SequenceEqual(b[i].Expression ?? []), "independent dynamics " + ext);
             }
         }
+        var early = PerformedScore();
+        early.Bars[0].Hits[1].Performance![0] = new(2, -.49, 5.49, 91);
+        var rounded = PerformanceMap.Build(ScoreFiles.Read(Write(early, ".mid")).Single().Score)!;
+        Near(rounded.Notes.Single(n => n.Written == 4).End, 9, 1e-6, "MIDI note-off independent of attack clamp");
         var xml = XDocument.Load(Write(source, ".musicxml"));
         Check(xml.Descendants("midi-program").Single().Value == "30", "XML overdrive");
         Check(xml.Descendants("bend-alter").Any(x => x.Value == "2"), "XML bend");
@@ -281,7 +285,20 @@ static partial class Program
         Check(imported.Sound == source.Sound && imported.Count == source.Count, "XML ties are not new attacks");
         var held = PerformanceMap.Build(imported)!.Notes;
         Near(held.Single(x => x.String == 6).End, 23, 1e-6, "MusicXML independent bass across bars");
-        Near(held.Single(x => x.String == 1).End, 8, 1e-6, "MusicXML upper voice has its own release");
+        Near(held.Single(x => x.String == 1).Start, .24, 1e-6, "MusicXML upper voice has its own attack");
+        Near(held.Single(x => x.String == 1).End, 8.24, 1e-6, "MusicXML upper voice has its own release");
+        Near(held.Single(x => x.Written == 4).Start, 3.8, 1e-6, "MusicXML negative attack");
+        Near(held.Single(x => x.Written == 10).End, 15.68, 1e-6, "MusicXML early release on refret");
+        Check(
+            xml.Descendants("note")
+                .All(n =>
+                    n.Elements("tie")
+                        .All(t =>
+                            n.Attribute((string?)t.Attribute("type") == "start" ? "release" : "attack") == null
+                        )
+                ),
+            "only outer ends of MusicXML ties carry attack and release"
+        );
         var info = new AnalysisResult(
             [new(0, .2, 40, 1), new(1.88, 1.75, 64, .9) { Cents = [0, 70, 177, 210] }],
             120,

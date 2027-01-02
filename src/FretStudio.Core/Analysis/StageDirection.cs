@@ -150,6 +150,21 @@ internal sealed class StageDirection
 
     internal Pair At(int t) => At(axes, t);
 
+    // Reuse the ordinary block crossfade. The lower-confidence role
+    // network alone may have sent both pitches to the same player.
+    internal void Align(ReadOnlySpan<Pair> intervals)
+    {
+        for (int i = 0; i < Math.Min(intervals.Length, axes.Length); i++)
+        {
+            var p = intervals[i];
+            if (p.Trust <= 0)
+                continue;
+            axes[i] = p;
+            if (focused[i].Trust < p.Trust || (focused[i].Lead - focused[i].Rhythm) * (p.Lead - p.Rhythm) < 0)
+                focused[i] = p;
+        }
+    }
+
     static Pair At(Pair[] axes, int t)
     {
         if (axes.Length == 0)

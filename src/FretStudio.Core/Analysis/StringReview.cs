@@ -222,6 +222,7 @@ internal sealed partial class StringReview(PartialSpectrum signal, PitchField fi
         if (part == GuitarPart.Lead && refine != null)
         {
             review.LightRepicks(notes, evidence, refine, cancel);
+            review.LeadPickups(notes, evidence, path, cancel);
             if (direction != null)
                 review.Repicks(notes, path, evidence, cancel, direction, refine);
         }
@@ -238,6 +239,7 @@ internal sealed partial class StringReview(PartialSpectrum signal, PitchField fi
                 review.Repicks(notes, path, evidence, cancel, direction, detail, true);
             review.SteadyChords(notes, melody, cancel);
             review.RingingTop(notes, melody, detail, cancel);
+            review.QuietStrings(notes, melody, evidence, path, cancel);
         }
         notes.Sort((a, b) => a.Time.CompareTo(b.Time));
         if (part == GuitarPart.Lead)
@@ -250,6 +252,8 @@ internal sealed partial class StringReview(PartialSpectrum signal, PitchField fi
                 following[n.Pitch - 40] = Start(n);
             }
         }
+        if (part == GuitarPart.Lead || part == GuitarPart.Mix && pair != null)
+            review.SingingPartials(notes, evidence, cancel, pair?.Lead.Notes);
         for (int i = 0; i < notes.Count; i++)
             notes[i] = notes[i] with { StringCosts = field.Fingering(notes[i]) };
         if (refine != null && pair == null)
@@ -271,6 +275,14 @@ internal sealed partial class StringReview(PartialSpectrum signal, PitchField fi
             Reconcile(notes, pair, true);
         if (!direct && part != GuitarPart.Lead)
             review.ContinueString(notes, cancel);
+        if (part == GuitarPart.Mix && pair == null)
+        {
+            Legato.Join(notes, clip, cancel);
+            // An unrelated bass pulse can look like a release to the
+            // single-string tracker. Respect a sustained original vote
+            // before estimating dynamics. Never undo a rejected onset.
+            sources?.Background.RestorePicks(notes, cancel, addMissing: false);
+        }
         HarmonicFit.Apply(notes, spectrum, cancel);
         for (int i = 0; i < notes.Count; i++)
             notes[i] = ReleaseTail(notes[i]);
@@ -873,7 +885,7 @@ internal sealed partial class StringReview(PartialSpectrum signal, PitchField fi
         int first = Start(n),
             frames = Steps(n),
             pitch = n.Pitch;
-        int end = Math.Min(250, next - first);
+        int end = Math.Min(InitialFrames, next - first);
         if (end < 3 || frames < 3)
             return n;
         bool moving = n.Cents?.Any(k => Math.Abs((int)k) >= 60) == true;

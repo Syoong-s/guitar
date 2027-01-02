@@ -187,7 +187,7 @@ internal sealed partial class PluckConsensus
         if (motion < .54 && parts.Peak(t, pitch, PartHead.Attack) < .75)
             return length;
         int last = t;
-        for (int i = t + 1; i < Math.Min(t + 250, parts.Stage.Frames); i++)
+        for (int i = t + 1; i < Math.Min(t + NotePath.InitialFrames, parts.Stage.Frames); i++)
         {
             double on = parts.Read(i, pitch, PartHead.Sound);
             if (on >= .65)
@@ -212,15 +212,18 @@ internal sealed partial class PluckConsensus
 
     static GuitarPair FitVoices(GuitarPair pair, CancellationToken cancel)
     {
-        float Fit(GuitarPreview clip)
+        float Fit(GuitarVoice voice)
         {
+            var clip = voice.Audio;
             var spectrum = new PartialSpectrum(clip, cancel);
+            if (voice.Notes is List<Detection> notes && notes.Any(n => n.Harmonics == null && n.Velocity > 1))
+                HarmonicFit.Apply(notes, spectrum, cancel, clip.SharedPicks);
             clip.Review = new PerformanceReview(spectrum, cancel) { Shared = clip.SharedPicks };
             clip.SharedPicks = null;
             return spectrum.Reference;
         }
 
-        var gain = BalanceLevels(Fit(pair.Lead.Audio), Fit(pair.Rhythm.Audio));
+        var gain = BalanceLevels(Fit(pair.Lead), Fit(pair.Rhythm));
         return new(pair.Lead with { EnsembleGain = gain.Lead }, pair.Rhythm with { EnsembleGain = gain.Rhythm });
     }
 
@@ -231,12 +234,13 @@ internal sealed partial class PluckConsensus
         PartEvidence parts,
         PartSeparator separator,
         BendTracker tracker,
-        CancellationToken cancel
+        CancellationToken cancel,
+        HarmonyLine? harmony
     )
     {
         parts.Pan?.Learn(hits, parts);
         var image = parts.Pan != null ? new PickDirection(hits, parts) : null;
-        var lead = separator.Split(originalAudio, parts, cancel, image);
+        var lead = separator.Split(originalAudio, parts, cancel, image, harmony);
         image?.Resolve();
         var rhythm = originalAudio.Difference(lead);
         var checks = parts.Check?.Invoke(lead, rhythm, cancel);
@@ -318,6 +322,12 @@ internal sealed partial class PluckConsensus
                 && Math.Abs(pan) < .48
                 && main.Attack(t, pitch).Rise > 4
                 && backing.Attack(t, pitch).Rise > 4;
+            int player = parts.Pan?.Player(t, pitch) ?? 0;
+            if (player != 0)
+            {
+                delta = player;
+                both = false;
+            }
             if (delta >= 0 || both)
                 line.Add(note);
             if (delta < 0 || both)
@@ -329,7 +339,11 @@ internal sealed partial class PluckConsensus
             VoiceAttacks.CheckOvertones(chords, line, hits, parts.Stage, checks.Rhythm, mixContour);
         }
         if (line.Count < 3 || chords.Count < 3)
-            return null;
+        {
+            if (separator.Harmony == null)
+                return null;
+            separator.Harmony.Assign(line, chords, parts, cancel);
+        }
         void Refine(List<Detection> voice, StringTrace trace, PartHead sounding, PluckMap? check)
         {
             var next = Enumerable.Repeat(int.MaxValue, Pitches).ToArray();
@@ -341,7 +355,7 @@ internal sealed partial class PluckConsensus
                     k = pitch - 40,
                     t = (int)Math.Round(n.Time * Hz);
                 int start = (int)Math.Round(n.Duration * Hz);
-                int end = Math.Min(Math.Min(t + 250, parts.Stage.Frames), next[k]);
+                int end = Math.Min(Math.Min(t + NotePath.InitialFrames, parts.Stage.Frames), next[k]);
                 int last = t;
                 for (int j = t + 1; j < end; j++)
                     if (parts.Read(j, pitch, sounding) > .55)
@@ -433,6 +447,11 @@ internal sealed partial class PluckConsensus
                 direction: fixedPositions
             );
         }
+        separator.Harmony?.Assign(line, chords, parts, cancel);
+        separator.Solo?.Assign(line, parts, cancel);
+        parts.Pan?.KeepPartner(hits, line, chords, parts, cancel);
+        if (parts.Track != null)
+            StringReview.LeadRepicks(line, parts, cancel);
         return new(new(lead, line, leadWeight), new(rhythm, chords, rhythmWeight));
     }
 

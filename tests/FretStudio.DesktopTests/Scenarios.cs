@@ -361,6 +361,9 @@ internal static partial class Program
         var samples = new List<string> { path };
         if (Directory.Exists(formats))
             samples.AddRange(Directory.GetFiles(formats).Where(ScoreFiles.IsAudio));
+        // A Windows build runner can expose only the software adapter.
+        // A failure on actual hardware must still fail the test.
+        bool hasDevice = InferenceDevice.Available().Count > 0;
         foreach (string file in samples)
         {
             var timer = Stopwatch.StartNew();
@@ -386,11 +389,16 @@ internal static partial class Program
                     }
                 }
                 var analysis = Task.Run(() => AudioFiles.Listen(file, null, default)).GetAwaiter().GetResult();
+                Check(hasDevice && !string.IsNullOrWhiteSpace(analysis.GpuName), "quick import requires hardware");
                 var versions = analysis.Arrange("test", analysis.Tempo, 4, 4);
                 Check(versions.Length >= 2 && versions[0].Score.Count > 0, "audio candidates");
                 Console.WriteLine(
                     $"{Path.GetExtension(file)} detected BPM {analysis.Tempo}, {versions.Length} versions, notes {versions[0].Score.Count}, {timer.Elapsed.TotalMilliseconds:F0}ms"
                 );
+            }
+            catch (InferenceUnavailable ex) when (!hasDevice)
+            {
+                Check(ex.Message.Contains("没有切换到 CPU"), "missing GPU must not run a reference model");
             }
             catch (Exception ex)
             {
@@ -402,7 +410,26 @@ internal static partial class Program
         w.ImportFile(mp3);
         w.CancelModal();
         Check(!w.ModalOpen, "cancel analysis");
-        w.ImportFile(mp3);
+        if (hasDevice)
+            w.ImportFile(mp3);
+        else
+        {
+            foreach (var channel in new[] { SourceChannel.Mix, SourceChannel.Guitar, SourceChannel.Professional })
+            {
+                w.ImportFile(mp3, channel);
+                WaitUntil(() => w.ModalTitle == "操作未完成", $"missing GPU on {channel}");
+                var text = Tree(Sheet()).OfType<TextBlock>().Select(t => t.Text).ToArray();
+                Check(text.Any(t => t.Contains("没有切换到 CPU")), "hardware requirement visible");
+                Check(!text.Contains("改用快速识谱"), "quick mode also requires a GPU");
+                Check(w.Store.Data.Items.Count == items, "failed import must not write to the library");
+                Capture($"no-adapter-{channel}", 840, 580, true);
+                w.CancelModal();
+            }
+            // Still exercise regridding, saving, opening and playing a
+            // known score independently of the missing inference device.
+            var fixture = FixtureAnalysis();
+            w.CandidatesDialog("", fixture, fixture.Arrange("练习", fixture.Tempo, 4, 4));
+        }
         WaitUntil(() => w.ModalTitle == "选择识谱结果", "transcription UI", 40);
         Capture("transcribed", 1260, 845, true);
         var summary = new Score { Bars = [new()] };
@@ -460,7 +487,8 @@ internal static partial class Program
         w.Engine!.Render(data);
         Check(data.Max() > .015f && w.Engine.State.Step > 0, "saved demo is silent");
         w.Pause();
-        Console.WriteLine("PASS audio import / regrid / save / reopen / demonstration");
+        Console.WriteLine(hasDevice ? "PASS GPU audio import" : "PASS missing adapter in all import modes");
+        Console.WriteLine("PASS regrid / save / reopen / demonstration");
     }
 
     // Deliberately opt-in. Send silent samples through the Windows default

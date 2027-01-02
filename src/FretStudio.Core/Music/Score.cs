@@ -56,6 +56,11 @@ public sealed record PlayedTone(
     // readers can still open the score and play the starting pitch.
     public short[]? Slide { get; init; }
 
+    // A synchronized dip moves all strings together. The curve plays
+    // normally without reserving individual bending fingers.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TremoloBar { get; init; }
+
     [JsonIgnore]
     internal short[]? Curve => Slide ?? Cents;
     internal const int SlideLimit = 1200;
@@ -99,11 +104,13 @@ public sealed record PlayedTone(
             {
                 Cents = null,
                 Slide = curve,
+                TremoloBar = false,
             }
             : this with
             {
                 Cents = curve,
                 Slide = null,
+                TremoloBar = TremoloBar && curve != null,
             };
 
     internal const int Partials = 20,
@@ -408,6 +415,7 @@ public sealed record Score
                                     || profile.Length % PlayedTone.Controls != 0
                                 )
                             || note.Cents?.Any(c => Math.Abs((int)c) > 400) == true
+                            || note.TremoloBar && note.Cents == null
                             || note.Slide != null && !ValidSlide(note, h, Capo)
                         )
                             throw new InvalidDataException("弦号、起音、延音或音高变化超出范围。");

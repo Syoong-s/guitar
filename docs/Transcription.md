@@ -1,6 +1,6 @@
 # 电吉他识谱
 
-适用于弦页 1.5.0。拖入录音即可开始专业识谱，或按 **Ctrl+O** 选择快速、标准或专业模式。模型随客户端提供，全程在本机运行。
+拖入录音即可开始专业识谱，或按 **Ctrl+O** 选择快速、标准或专业模式。从 1.5.1 起，三档均使用本机显卡。[查看设备要求](#在家用电脑运行) · [1.5.0 版指南](https://github.com/Syoong-s/guitar/blob/v1.5.0/docs/Transcription.md)
 
 ## 为什么分离轨清楚，谱上还会有错
 
@@ -14,11 +14,27 @@
 
 | 模式 | 适用录音 | 做了哪些处理 |
 | --- | --- | --- |
-| 快速 | 干净的练习录音、单独的吉他轨 | 两个小模型直接在选定声道核对起音、延音与音高变化。跳过分离，在 CPU 上运行。混音可能收进人声、贝斯或键盘。 |
+| 快速 | 干净的练习录音、单独的吉他轨 | 跳过分离，在选定声道核对起音、延音与音高变化。混音可能收进人声、贝斯或键盘。 |
 | 标准 | 有人声、鼓、贝斯的常规歌曲 | 分离吉他，多声道检测音高，再用拨弦和技法模型核对起音、延音与滑动音高。 |
-| 专业 | 多把电吉他叠录、推弦、强效果器、被键盘遮住的旋律 | 在标准档的基础上对照原音、吉他和其他声部，跟踪起音与连续音高。检测到可靠重叠时，额外产生主音和节奏两条录音与两份谱。 |
+| 专业 | 多把电吉他叠录、推弦、强效果器、被键盘遮住的旋律 | 分两次提取吉他，逐音对照原音、吉他和其他声部。检测到可靠重叠时，额外产生主音和节奏两条录音与两份谱。 |
 
 独奏先试快速，常规混音可以先试标准。要分开练两把吉他，或听清复杂的推弦、弱音与连拨，建议用专业识谱。源码的 `docs/Verification.md` 收录了本地验证结果。
+
+立体声录音可以点「识谱方式」改选声道。吉他明显偏在一侧时，试试对应的左声道或右声道。低音弦和居中的贝斯同时进入时，程序还会用左右声道之差复核拨弦。只有所选声道本身也听得出起音和延音时才会记谱。
+
+「减少居中声」用左右声道相减来削弱居中的声音，也可能抵消居中的吉他。程序会参考原始低频信息，减少把相减后剩下的脉冲泛音当成吉他的情况。若漏掉入场，先切回「左右混合」或「专业识谱」核对。
+
+### 前奏里有钟声、机械噪声或低频脉冲
+
+分离器有时会把持续的铃声送进吉他轨。整段放大后，一点很弱的低频余响也可能在音高模型里变得很强。三种模式都会回看原始录音，检查连续的高频共振、低频能量分布，以及几个模型是否检测到同一根弦和对应的泛音。检测覆盖整首录音，不依赖文件名、歌曲或前奏时长。
+
+- 铃声和低频脉冲同时响起时，单看其中一种声音在总音量中的占比，容易漏掉另一种。程序会分别检查低频脉冲和高频共振，还要确认中间频段缺少持续的弦音。单个瞬间满足条件不会触发整段静音。
+- 如果一个片段只有背景声，程序会排除这段的起音，截短跨入其中的延音和音高曲线。标准、专业模式下的吉他分离轨在原位置留出静音。若整段都没有可信的演奏，程序会提示更换录音。
+- 低音的泛音有时比基频先响，容易被写成六弦空弦。程序会检查下一个分析窗里是否出现同一组泛音和更强的低音基频。失真吉他的基频也可能很弱，此时会检查连续几阶泛音能否共同解释这根弦。
+- 前后都有背景声的短拨弦容易在分离时一起消失。程序会回看原混音里的起音和延音。若两个模型和泛音都支持同一个音，分离轨又明显缺音，程序只补回与这根弦对应的频带。专业档复用已有预测，标准档在发现持续背景声时额外核对原混音。两档遇到居中、几乎没有人声和鼓声的单独吉他录音时，都可以直接用原音识谱。
+- 快速档用同一份频谱在 GPU 上运行三个小模型。当背景声中疑似有一次拨弦时，额外检查拨弦模型与技法模型的判断。只有一个模型听到的短音不会被单独补进谱里。
+- 如果吉他和铃声同时响起，先用完整的弦音信息复核拨弦和推弦，再对持续的高频响声做局部衰减。吉他总轨与主音轨共用同一组频率增益，节奏轨仍由两者相减得到。不保证清除所有同时响起的声音。
+- 试听时先用原曲时间找第一下拨弦，再切换到分离轨和曲谱核对。极弱的泛音、失真反馈、音量踏板淡入等缺乏明确起音的演奏仍可能被跳过。双谱包里的按谱 WAV 从谱头开始，与原录音对齐请使用 `同步.json` 中的 `sourceOffsetSeconds`。
 
 ## 同一段录音，分开练两把吉他
 
@@ -46,17 +62,41 @@
 
 程序按演奏角色分成两类。主音可以在低把位，节奏吉他也可能弹高音分解和弦。多次叠录的节奏吉他通常归入同一轨。两份谱分别排指，每份可用六根弦。首选合谱面向单人练习，会省略部分音符。两份分谱中的音符数量相加可能超过合谱。
 
+两把琴同拍弹和声时，程序先从吉他总轨检查两条音高线是否一起移动，再对照每次拨弦的左右位置。位置稳定、起音和延音都有独立证据时，上方旋律按主音、下方旋律按节奏分配。即使交换左右声道，分配原则也相同。伴奏里还有另一把琴同时扫弦时，节奏谱会优先保留连续旋律和手能够到的和弦音。
+
 当只有一把琴、两把琴交替出现、重叠太短或证据太少时，程序保留单轨。未标「独立音轨」的练习版本从同一批起音整理而来。带延迟的八度双音、齐奏、双主音交织、极弱旋律或相同音色与声像仍会让分轨出错。建议在相同位置交替听合谱、分轨和原音，检查被移到另一轨的音。
 
 为何能确认两条 WAV 相加能恢复总轨，仍要复听？即使一把琴中的某个音被移到另一轨，两轨的和也可能不变。用有独立原轨的练习分别检查两轨、检查同一根弦上的音有没有重叠，并用同一种清音对照曲谱，可以帮助定位问题。
 
 ### 看懂推弦
 
-六线谱上的曲线连接同一根弦的音高变化。悬停可看「延迟推弦」「音高下行」「揉弦」等提示。例如 `0 → +2 → 0 → +2` 表示从起音推高一个全音、回落、再推高。数字相对按品计算。起音已推高时，提示会注明先预推几个半音再拨弦。同弦滑音会标出建议终点，指板上用一条线连接起止品。预推和滑音是推断出的弹法，录音本身不能唯一确定原始品位。小幅揉弦不一定会显示数值。较复杂的变化请优先保留 `.fret`。MusicXML 保留主要推弦与释放段，外部软件可能简化显示。
+六线谱的品号表示起音按在哪里。沿弦的曲线表示这次拨弦后的音高变化。将鼠标停在标记或线上可以查看动作说明。跟随指板时，右上角会提示当前较长的动作，小圆点沿音高曲线移动。即使关掉拟合音色，指法提示仍然保留。
+
+| 标记 | 弹法 |
+| --- | --- |
+| ↑0.5、↑1、↑2 | 按住原品推弦。数字的单位是半音，分别对应四分之一音、半音、全音。 |
+| ↑2↓、预2、↓1 | 推高全音再回落、先预推全音再拨、音高下降半音。下行只表示听到的走向。 |
+| ≈ | 揉弦。手指留在原品，振动中不重复拨弦。 |
+| ↗9、↘5 | 沿同一根弦滑到第 9 品或第 5 品，数字是目标品号。 |
+| ↗9↘、↘5↗ | 滑到指定品位再回到原品。若滑动越过起点，悬停可看按顺序经过的品位。 |
+| H9、P5 | 击弦至第 9 品或勾弦至第 5 品。两个按点之间无需滑动。 |
+| 摇 | 至少三个不同音级同时下压并回位，建议使用摇把。单音下行不触发这个提示。 |
+
+例如，7 品升高一个全音时，看到 **↑2** 就按住 7 品向侧面推弦，看到 **↗9** 就沿弦滑到 9 品，看到 **H9** 就用另一根手指击响 9 品。这三种动作的目标音相同，手指走法不同。指板会分别显示原品推弦、沿弦移动或在两个品位之间直接切换。
+
+程序会检查换品前后有没有稳定的音高、换品瞬间弦是否还在振动，以及是否有新拨弦。出现短暂停音或明显的重新拨弦时，保留两次起音。单人整编谱会参考主音谱的击勾弦，遇到伴奏同音或休止时单独判断。
+
+推弦后若有持续的揉弦，标记取稳定段的中心音高。很短的推弦仍按峰值估计。回放和指板跟随录音中测得的整条曲线，因此音高可以在标记值附近小幅起伏。
+
+这些提示是从声音推断的弹法。强失真、快速同弦换品和录音里的合唱效果都可能造成误判。建议保留 `.fret`，外部 MusicXML 软件可能只显示部分标记。
+
+导出后再用弦页打开时，滑音和摇把有单独的标记，避免把相同的音高变化都画成推弦。MIDI 用各弦的弯音轮发送实际音高，在拨弦位置附加技法文本。MusicXML 用[音符的 attack 和 release 属性](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/note/)记录实际起止相对谱面网格的偏移。跨小节延音只在首尾写入偏移。标准 `bend` 记录推弦和回落的区间，`other-play` 另存音分曲线。修改或删除标准推弦后，弦页优先读取修改后的记谱。其他软件重新保存文件时可能丢弃附加标记。
 
 ### 看懂延音和指板
 
 专业识谱保留每根弦的起音偏移和止音位置。同一个和弦里，先拨响的弦会先亮，逐根止音。跨小节时，只要该弦还在响，指板和弦品提示就会保留它。逐小节重复时，循环回到起点会释放上一遍的声音。下落提示提前显示下一次拨弦。没有分弦时间的普通谱沿用书写节奏。
+
+低音弦在高次泛音消失后仍可能响很久。对达到初次跟踪上限的低音，专业档会在分离录音上检查基频、相位和左右声道关系。如果模型在衰减中听到一次可疑的轻拨，程序会比较前后约 200 毫秒内的音量和振动相位。确认是同一次拨弦且手指仍能按住时，延音可以超过 5 秒。遇到新的拨弦、停顿或明显的相位变化就停止延长。
 
 延音线上的小圆环表示拟合音色中的某组泛音变得突出。把鼠标停在圆环附近查看时间和变化，继续按住原弦即可。圆环不增加拨弦，也不要求用手指轻触琴弦。切换到清音练习时，这种音色变化可能不明显。
 
@@ -87,6 +127,10 @@
 
 ## 怎样判断有没有再次拨弦
 
+- **对齐两次分离**　专业档先按原声道处理一遍，再将输入稍作平移并交换左右声道。还原时间与左右方向后合并两次估计，块尾只使用有完整上下文的结果。两次共用一个显卡会话。实现参考了 [Demucs 对输入时间偏移的处理](https://github.com/facebookresearch/demucs/blob/main/demucs/apply.py)。
+- **识别双吉他和声**　两把琴一起换音时，局部分类器可能把整段都分到节奏琴。程序在分轨前检查总轨的起音、各自的谐波和连续走向。证据充分时高声部归主音、低声部归节奏，分别保留两条旋律。若有独立持续的推弦、单纯重复的和弦或缺少实际起音，则保留原有判断。两轨的名称是练习分工，不能用来确定原演奏者。
+- **检查弱音与持续音**　对照分离前后的起音、弦的振动和声部置信度。扫弦时，只有另两根弦确认了同一次扫弦，才会复核可能被掩盖的额外一根弦。若同音正由主音演奏，或低音的泛音也能解释它，这一步不会补音。揉弦和微推优先保存在原音的连续曲线里。
+
 - **分离并找回吉他**　[HTDemucs 六声部模型](https://github.com/facebookresearch/demucs) 的 [StemSplit ONNX 导出](https://huggingface.co/StemSplitio/htdemucs-6s-onnx) 以 44.1 kHz 立体声分块估计鼓、贝斯、人声、钢琴、吉他与其他伴奏。[Basic Pitch](https://github.com/spotify/basic-pitch) 在吉他混合声道、左右声道、其他伴奏和原始录音中找音高。程序按音高和起音归组，结合谐波、局部强度与相邻吉他活动找回落入其他伴奏的部分吉他。相同音不会按声道累加。
 - **区分长音与连拨**　三个小模型分别侧重拨弦、混音干扰、连续技法。对同一窗口共用频谱。每 20 毫秒检查起音、持续发声、邻音变化和音高走向。若只有余响、规律回声或颤音，倾向于延长当前音。若有新的拨弦瞬态、能量回落再升起或多路证据支持连续击弦，则保留新音。推弦和部分滑音可保存在同一音的音高曲线中。专业档还会比较较长的低频分析窗与较短的起音分析窗。只有基频持续稳定、没有被低音的泛音解释、多个模型都检测到延音，才会补回安静的弦。连续低音的泛音牵走了已经结束的高音时，会缩短那条失真的音高曲线。
 - **检测重叠与补听弱音**　专业档用 `parts`、`stage` 估计左右声道里的两把琴分别在弹什么。`stage` 合并两种判断，一路检查能量与声像，另一路还检查弦的振动有没有中断。`recovery` 复听被其他乐器遮住的音，`confidence` 对照多个模型在同一音高及邻近八度上的结果。若多处有重叠，对吉他总轨做双声道分离，再在每条音轨上核对起音。轻拨和闷音可借助邻近节奏找回。真实八度双音也可能与失真泛音混淆。若多次拨弦同时出现在原始录音和乐器混合声中，却从吉他轨消失，程序还会核对附近的弯音和各轨能量，在局部交叉淡入可能误分到键盘轨的吉他。这项处理也可能带回一些键盘声。
@@ -104,13 +148,15 @@
 
 ### 为什么单人谱会少一些音
 
-单人谱按标准调弦、六根弦和四指编排。程序区分空弦、小横按和推弦的辅助指，检查新音、跨格延音和滑音途中的按品。最低按品在 7 品以下时，同一时刻最高与最低按品差最多为 4 品，其他情况最多为 5 品。空弦不参与跨度计算。换把代价会随可用时间缩短而增加。为了让主旋律和低音能持续，有些弱和声会被省略。
+单人谱和两份分谱分别按标准调弦、六根弦和四指编排。程序区分空弦、小横按和推弦的辅助指，检查新音、跨格延音和滑音途中的按品。空弦不计入跨度。最低按品在 1–3 品，或在 7 品以下推弦时，最高与最低按品之差最多为 3。在第 7 品及以上、只用一到两指且没有推弦时，允许相差 5 品。其他情况上限为 4 品。换把的时间越短，越倾向于选择附近的按法。为保留主旋律和低音，有时会省略较弱的和声。
 
 换把前的一颗连接音可能适合提前换弦。程序会在保持同一音高与时值的前提下，试算邻近弦的指法，避开仍在响的弦并检查滑音经过的品位。这套估计没有手型、手速和琴弦张力数据。通过跨度检查仍可能很难弹。遇到难句可以降低速度，先练一份分谱。要听更完整的和声，优先听双谱合奏。需要和录音做逐秒比对时，请在识谱结果页听原音或使用导出的 WAV。
 
 ## 在家用电脑运行
 
-模型和运行库随客户端提供，无需 Python、CUDA 或联网。初次运行会解压组件。打开练习室不会预载分离模型。标准和专业优先尝试 DirectML，设备不支持或输出校验失败会尝试 CPU。分离模型释放后再运行小网络，内存较少时限制并行数量。连续导入时会等待上一次任务释放资源。快速模式只存一份单声道 PCM。推理库缺失、版本不匹配或没有可信拨弦时，快速档会尝试用纯 C# 的 Basic Pitch 估音并提示复听。如出现加载错误，请先确认使用完整的客户端，还可检查与程序架构相同的 [Microsoft Visual C++ v14 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。
+模型随客户端提供，无需 Python、CUDA 或联网。初次运行会解压组件，打开练习室不会预载分离模型。识谱使用 [DirectML](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)，优先选择专用显存较大的本地硬件显卡。导入后将鼠标悬停在识谱模式标签上可看设备名称。神经网络禁止自动切换到 CPU。显卡不可用时仍可打开、编辑和播放已有曲谱。
+
+客户端串行执行识谱。音频解码、频谱计算、候选音复核和排指仍需 CPU，使用低优先级后台任务。分离模型释放后才加载逐音网络。快速模式默认只保留一份混合后的单声道 PCM。手选左、右声道时，会临时保留持续低音附近的左右差分片段，在同一显卡上复核后释放。没有可信起音时，程序用显卡上的 Basic Pitch 核对音高。若模型无法启动，请检查显卡驱动、可用显存和与程序架构相同的 [Microsoft Visual C++ v14 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。
 
 ## 复测三档识谱
 
@@ -119,6 +165,7 @@ Windows 上使用 .NET 10 SDK，从仓库根目录运行。请使用有权处理
 ```powershell
 dotnet restore FretStudio.slnx --locked-mode
 dotnet build tests/FretStudio.DesktopTests -c Release --no-restore
+dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- .\artifacts\check gpu-check
 foreach ($mode in 'quick', 'standard', 'professional') {
     dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- .\artifacts\check compare .\take.flac $mode
 }
@@ -126,10 +173,46 @@ python tools/score_transcription.py .\reference.fret .\artifacts\check
 python tools/score_transcription.py .\reference.fret .\artifacts\check --performed --tolerance-ms 80
 ```
 
-- 三档分别输出 `quick`、`separated`、`professional` 前缀的 JSON 和首选 `.fret`。不指定档位时在同一进程依次运行三档。追加 `cpu` 可关闭 GPU。计时包含解码至排谱，排除导出。进程峰值工作集不包含独立显存。没有可信吉他时，深度识谱只输出错误 JSON。
+- `gpu-check` 检查设备选择、Basic Pitch 输出与取消流程。三档分别输出 `quick`、`separated`、`professional` 前缀的 JSON 和首选 `.fret`。不指定档位时在同一进程依次运行三档。整段只有背景声时，结果 JSON 中的 `error` 会说明原因。
+- `gpuName` 记录设备。`seconds` 和 `cpuSeconds` 分别给出从解码至排谱的实际用时与进程 CPU 时间，均不计导出。进程峰值工作集不包含独立显存。
+- 检查前奏时，先看候选谱的 `firstAttackSeconds`，再看吉他总轨的 `firstSignalSeconds` 和双轨的 `stems.leadSignalSeconds`、`stems.rhythmSignalSeconds`。单位均为相对原录音零点的秒数。后面三项取左右声道首个非零采样所在的帧。无对应录音或整轨静音时该值为空。起音前可能有淡入，因此信号和谱面的时刻可以略有差异。快速档没有分离录音。
 - 专业档追加 `scores` 可只保留各候选谱和分析数据，适合硬盘空间有限的批量对照。追加 `audio` 可私下导出 MIDI、MusicXML、WAV、专业模式的其他候选谱和可用的分离轨 `guitar.wav` 或 `professional-guitar.wav`。分离轨和原音从零对齐。曲谱回放开头需补上对应 JSON 的 `origin` 秒。不要把这些文件加入源码或分发包。
 - 参考谱需要对齐录音时间。可用 `--offset` 指定参考谱起点秒数。默认按谱面网格计算，加 `--performed` 使用逐弦偏移。按相同 MIDI 音高和起音相差不超过 80 毫秒一对一匹配。先累加 TP、FP、FN 再计算精确率、召回率与 F1。该口径不检查时值、弦品和技法。另用已知起止时间的长音、推弦和快速连拨检查是否多拨、漏拨或截短。
 - 没有逐音标注时，可用分离轨检查对齐时间内的音高分布、起音变化与强弱，同时试听有疑问的片段。分离本身有误差。相似度、合并数量和候选匹配分均不能当作歌曲识谱准确率。
+
+### 复测背景声和低音弦
+
+完成上面的 Release 构建后，在安装了 NumPy 和 SoundFile 的环境中运行。使用空目录。脚本只需要程序自带的电吉他单音。
+
+```powershell
+$lab = '.\artifacts\background'
+python tools/test-background.py generate $lab
+foreach ($file in Get-ChildItem -LiteralPath $lab -Filter '*.wav') {
+    $out = Join-Path $lab $file.BaseName
+    dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- $out compare $file.FullName
+}
+python tools/test-background.py score $lab
+```
+
+同样五次拨弦分别放在安静环境、非整倍频的铃声、低频双脉冲中，另生成两段纯背景。三档共 15 项。纯背景应返回未检测到吉他。其余样本按同音高、起音相差不超过 85 毫秒一对一比较首选谱，列出漏报、多报和时值平均绝对误差。脚本另查所有候选谱与可用分离轨是否过早出现信号。默认种子为 `147831`，生成时可加 `--seed` 改变取样与拨弦时间。
+
+要复测两种音效同时出现的情况，换一个空目录，将生成命令改为 `python tools/test-background.py generate $lab --overlap --seed 240871`，再运行同一组识谱和评分命令。两种背景分别为铃声与双脉冲等功率叠加、铃声淡出且双脉冲淡入。两组都保留了相同的五次拨弦作为对照。
+
+要单独验证手选声道，用另一空目录运行以下命令。每种背景各生成四份录音，分别为纯背景、只在左侧或右侧弹奏，以及左右等强反相。每份按左、右、左右差分三种方式快速识谱，共 24 项。只在另一侧响起的拨弦不应写进所选声道的谱。三份结果的文件名前缀是 `left`、`right` 和 `side`。
+
+```powershell
+$lab = '.\artifacts\channels'
+python tools/test-background.py generate $lab --channels --seed 910427
+foreach ($file in Get-ChildItem -LiteralPath $lab -Filter '*.wav') {
+    $out = Join-Path $lab $file.BaseName
+    dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- $out compare $file.FullName channels
+}
+python tools/test-background.py score $lab
+```
+
+要让铃声和脉冲同时出现，生成时使用 `--channels --overlap --seed 344069`。仍然用 `channels` 识谱，比较同一个音在三种声道选择下的结果。
+
+要检查居中贝斯与吉他低音弦同时进入的情况，换一个空目录，把上面的生成命令改成 `python tools/test-background.py generate $lab --octaves --seed 6421`，保留 `compare $file.FullName channels` 和评分步骤。脚本用清音与失真分别演奏 E2、A2，低频脉冲结束后依次测试三种情况。吉他独奏、吉他与低八度贝斯同时进入时应各有一个起音，只有贝斯时应无谱。12 段录音各测左、右和差分声道。为防止漏掉延音过早结束的问题，这组还要求时值误差不超过 85 毫秒。
 
 ## 复测分轨和推弦
 
@@ -162,11 +245,14 @@ dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- "$ou
 
 用 `professional audio render` 同时导出两种包。测试客户端会重新读取 `professional-按谱生成.zip` 中的两份原生谱，用同一版本的播放器重渲染，比较包含文件头的完整 WAV 摘要。若不一致，命令会报错。通过后写出 `professional-按谱重放.json`。长录音使用流式比较，额外磁盘占用主要来自导出的文件。检测到单轨时不会生成双轨包。
 
-还可以对一份带分弦时间的原生谱复查指板。把下面的文件路径换成导出的谱。
+还可以对一份带分弦时间的原生谱复查手型和指板。把下面的文件路径换成导出的谱。
 
 ```powershell
+dotnet run --project tests/FretStudio.Tests -c Release -- --verify-hand "C:\Music\professional-主音吉他.fret"
 dotnet run --project tests/FretStudio.Tests -c Release -- --verify-board "C:\Music\professional-主音吉他.fret"
 ```
+
+`--verify-hand` 按各弦实际起止时间、滑音采样点和换品经过的边界切分。击勾弦直接从起点换到终点。逐段复核同时发声的弦、按指数量、推弦支撑和跨度，`issues` 非零时返回失败。`maxSpan` 是全谱同时按住的最高品与最低品之差的最大值，`nearNut` 只看最低按品在 1–3 品的情形。这个检查不评估换把速度。
 
 程序按乐曲的速度变化，每秒取 60 个播放位置。用按时间依次发生的拨弦和止音，核对同一时刻指板上实际应亮的弦品、约 24 个十六分音符内的预告顺序及移位后的显示范围。`currentWrong`、`previewWrong`、`hidden` 分别统计这三类不一致的位置数，有一项非零即返回失败。`pastRest` 是同一时间线上只看书写格会漏掉延音的次数。该命令检查正常连续播放时的显示数据。预备拍、分小节循环、起止边界等由常规测试覆盖。它不测显示器刷新率或音频设备延迟。
 
@@ -221,7 +307,7 @@ python tools/test-overtones.py "$work/partials"
 foreach ($group in 'returns','partials') {
     Get-ChildItem "$work/$group" -Filter '*.flac' | ForEach-Object {
         $dest = Join-Path $out $_.BaseName
-        dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- $dest compare $_.FullName professional scores cpu
+        dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- $dest compare $_.FullName professional scores
     }
 }
 python tools/score_chord_returns.py "$work/returns" $out --output "$out/returns.json"
@@ -230,6 +316,43 @@ python tools/score_overtones.py "$work/partials" $out --output "$out/partials.js
 
 - **扫弦**　每对练习的主音、伴奏低弦和演奏时间相同。节奏吉他第一次扫三根弦，第二次扫三根或只扫下面两根。G、H 组用于开发。I、J 组改变力度、声像与音准，K、L 组还改变拨弦间隔和上下扫顺序。`falseSecond` 计入不该重拨却多写的高音，`lostSecond` 计入漏掉的真实重拨。`both` 要求两种弹法的最高音都记对，保持音还要达到标注时值的八成。
 - **高音**　每对练习的低音与伴奏相同。低音从一开始就增强某个泛音，第二段在这个音高上多弹一根弦。`hitsUpper` 只计规定时间附近实际多弹的高音。`hitsSoft` 只看比低音低 9 或 13 dB 的高音。`falseUpper` 检查只有泛音的版本有没有额外起音。`both` 还要求两段中的低音都能持续到标注时值的八成。每种条件另计整段的多报、漏报。
+
+### 复测两把琴同拍演奏
+
+使用程序自带的电吉他单音。每个种子生成六段叠录和三段单把吉他对照，包括不同音色、左右位置、窄声像、低音扫弦和短延迟。每段 22 秒。沿用上面的工作目录，首次运行前编译桌面测试项目。
+
+```powershell
+$sets = Join-Path $work 'parallel'
+$result = Join-Path $work ("roles-" + [guid]::NewGuid().ToString("N"))
+foreach ($seed in 75263,405027) {
+    python tools/test-parallel.py $sets --seed $seed
+}
+Get-ChildItem $sets -Filter 'intervals-*.wav' | ForEach-Object {
+    $dest = Join-Path $result $_.BaseName
+    dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- $dest compare $_.FullName professional scores
+}
+python tools/test-parallel.py $sets --scores $result
+```
+
+每段叠录有 64 次两把琴同时拨弦。两个音的音高和声部都正确且起音在标注时刻前后 80 毫秒内，才算一组命中。另有 16 处随机停拨，检查停下来的那个声部有没有多写旋律音。单把琴弹双音时检查是否误拆。低音扫弦也计入节奏总命中数，部分叠录超出一只手的跨度，谱面会有所取舍。
+
+### 复测指板与六线谱的技法标记
+
+使用软件自带的电吉他单音制作四组练习。清音、失真和叠加伴奏三组各含 66 次独立动作，第四组用 24 个三音和弦检查是否应提示摇把。命令沿用上面的 `$work`，需要 NumPy 和 SoundFile。
+
+```powershell
+dotnet build tests/FretStudio.Tests -c Release --no-restore
+$sets = Join-Path $work 'gestures'
+$result = Join-Path $work ("moves-" + [guid]::NewGuid().ToString("N"))
+python tools/test-gestures.py $sets --seed 37393
+Get-ChildItem $sets -Filter 'gestures-*.flac' | ForEach-Object {
+    $dest = Join-Path $result $_.BaseName
+    dotnet run --project tests/FretStudio.DesktopTests -c Release --no-build -- $dest compare $_.FullName professional scores
+}
+python tools/test-gestures.py $sets --scores $result
+```
+
+评分程序读回保存的谱，使用客户端给六线谱与指板生成的动作标记。起音和重新拨弦都检查音高与起音时间，误差上限为 80 毫秒。击勾弦与下滑必须保留一次起音，并标出正确方向和品数。推弦还要区分幅度与是否回落。伴奏组只考察目标声部音域，分别报告单人谱和主音谱。摇把组要求三根弦均有标记，另计单弦推弦、双音下行与静止和弦上误报摇把的次数。
 
 ### 复测上滑、回落和低音余响
 
@@ -247,7 +370,12 @@ foreach ($set in 'glides', 'bass', 'varied') {
     $metric = if ($set -eq 'glides') { 'glides' } else { 'bass' }
     python "tools/score_$metric.py" "$work/$set" $out --output "$out/$set.json"
 }
+dotnet build tests/FretStudio.Tests -c Release --no-restore
+python tools/score_glides.py "$work/glides" $out --marks --output "$out/display.json"
+python tools/score_glides.py "$work/glides" $out --marks --lead --output "$out/display-lead.json"
 ```
+
+`sound` 检查音高运动和止音，`technique` 还检查谱中保存的是推弦曲线还是滑音。加 `--marks` 后，`displayed` 还会读回客户端实际显示的技法，核对滑动方向、目标品数、推弦幅度与回落。`--lead` 单独评分双吉他组的主音谱。
 
 ## 模型与分发
 
@@ -256,6 +384,7 @@ foreach ($set in 'glides', 'bass', 'varied') {
 | 文件 | 内容 |
 | --- | --- |
 | `tools/pack-separator.py` | 验证固定版本和权重，重新打包分离模型 |
+| `tools/pack-pitch-gpu.py` | 使用 NumPy 和 ONNX 从内置的 `pitch.bin` 权重重建 DirectML 音高模型，不需要联网或重新训练 |
 | `tools/train-pickup/README.md` | 电吉他模型训练与验证 |
 | `tools/pack-electric.py` | 电吉他音色生成脚本 |
 | `third-party/Attribution.txt` | 第三方组件、素材与许可，完整版 ZIP 也包含此文件 |

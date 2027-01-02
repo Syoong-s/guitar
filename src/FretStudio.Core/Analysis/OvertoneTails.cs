@@ -74,7 +74,7 @@ internal sealed partial class StringReview
         }
     }
 
-    static Detection TrimAt(Detection n, double length)
+    internal static Detection TrimAt(Detection n, double length)
     {
         var voice = new Music.PlayedTone(1, 0, n.Duration, n.Velocity, n.Cents, n.Expression)
         {

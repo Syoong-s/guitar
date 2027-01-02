@@ -44,7 +44,7 @@ internal sealed class WindowsRuntime : IDisposable
 
     // Some Windows installations have a different onnxruntime.dll in
     // System32. Passing an older API table to the managed bindings can
-    // crash the process before the managed pitch fallback can run.
+    // crash the process before the client can report a driver problem.
     static readonly Lazy<nint> InferenceLibrary = new(LoadInference);
 
     internal static void InitializeInference()
